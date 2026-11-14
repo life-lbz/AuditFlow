@@ -10,7 +10,7 @@ import {
   actionLabel,
   categoryLabel,
   decisionLabel,
-  formatAny,
+  statusLabel,
   formatCurrency,
   formatDateTime,
   formatPercent,
@@ -29,7 +29,7 @@ const ACTIONS = [
 
 /** 审核中心：待审队列 + 案件摘要 + 人工审批动作 */
 export function Review() {
-  const { role, setRole } = useRole();
+  const { role, userId } = useRole();
   const [pending, setPending] = useState<CaseOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -113,10 +113,17 @@ export function Review() {
     try {
       const response = await api.submitApproval(selectedId, action, comment.trim());
       setResult(response);
-      const remaining = pending.filter((item) => item.id !== selectedId);
+      const remaining = response.status === 'ESCALATED' || response.status === 'WAITING_APPROVAL'
+        ? pending.map((item) => item.id === selectedId ? { ...item, status: response.status } : item)
+        : pending.filter((item) => item.id !== selectedId);
       setPending(remaining);
-      setSelectedId(remaining[0]?.id ?? '');
-      setDetail(null);
+      const next = remaining.find((item) => item.id !== selectedId)?.id ?? remaining[0]?.id ?? '';
+      setSelectedId(next);
+      if (next === selectedId) {
+        setReloadKey((value) => value + 1);
+      } else {
+        setDetail(null);
+      }
       setComment('');
       setAction('approve');
     } catch (err: unknown) {
@@ -132,9 +139,7 @@ export function Review() {
     <div className="page">
       <div className="page-toolbar">
         <div className="page-toolbar__meta">
-          <span className="eyebrow">人工复核</span>
-          <h2>待审核队列</h2>
-          <p>选择案件查看风险与决策依据，提交审批后自动从队列移除。</p>
+          <h1>待我审核</h1>
         </div>
         <div className="page-toolbar__actions">
           <span className="badge badge--amber">待审 {pending.length}</span>
@@ -154,21 +159,19 @@ export function Review() {
           <p>{error}</p>
           {forbidden && (
             <div className="notice__actions">
-              <button type="button" className="button button--primary button--sm" onClick={() => setRole('reviewer')}>
-                切换为审核员
-              </button>
-              <Link to="/cases" className="button button--sm">返回案件列表</Link>
+              <Link to="/cases" className="button button--sm">返回报销台账</Link>
             </div>
           )}
         </Notice>
       )}
 
       {result && (
-        <Notice tone="success" title="审批提交成功" onClose={() => setResult(null)}>
-          <p>{result.detail || `${actionLabel(result.action)} · 当前状态 ${result.status}`}</p>
-          {result.erp && (
-            <pre className="json-block">{formatAny(result.erp)}</pre>
-          )}
+        <Notice
+          tone={result.status === 'ESCALATED' ? 'warning' : 'success'}
+          title={statusLabel(result.status)}
+          onClose={() => setResult(null)}
+        >
+          <p>{result.detail || actionLabel(result.action)}</p>
         </Notice>
       )}
 
@@ -372,7 +375,7 @@ export function Review() {
                       <h3>审批操作</h3>
                       <p className="panel__sub">选择动作并填写意见后提交</p>
                     </div>
-                    <span className="muted">审核人：{role}</span>
+                    <span className="muted">审核人：{userId}</span>
                   </div>
 
                   {actionError && (

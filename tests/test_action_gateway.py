@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
+import httpx
 
 from packages.core.config import get_settings
 from packages.core.models import Case, ErpTransaction
@@ -174,6 +175,44 @@ async def test_delayed_state_reports_submitted(session, erp_ready):
     assert outcome.status in {"submitted", "unknown", "confirmed"}
     if outcome.status in {"submitted", "unknown"}:
         assert outcome.verified is False
+
+
+@pytest.mark.asyncio
+async def test_erp_transport_timeout_remains_reconcilable(session):
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timeout", request=request)
+
+    case = await _make_case(session, "case_erp_timeout")
+    client = ErpClient(base_url="https://erp.test", transport=httpx.MockTransport(timeout))
+    gateway = ActionGateway(session, client)
+    outcome = await gateway.submit(case, gateway.build_payload(case), verifier_passed=True)
+    assert outcome.status == "unknown"
+    txn = await session.get(ErpTransaction, outcome.transaction_id)
+    assert txn.status == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_external_erp_does_not_confirm_incomplete_snapshot(session, monkeypatch):
+    monkeypatch.setenv("ERP_BASE_URL", "https://erp.test")
+    monkeypatch.setenv("ERP_API_TOKEN", "adapter-test-token")
+    get_settings.cache_clear()
+    case = await _make_case(session, "case_erp_external")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "erp.test"
+        assert request.headers["Authorization"] == "Bearer adapter-test-token"
+        if request.url.path == "/expenses":
+            assert request.headers["Idempotency-Key"]
+            return httpx.Response(201, json={"erp_id": "draft-1", "status": "draft"})
+        return httpx.Response(200, json={"status": "submitted"})
+
+    try:
+        gateway = ActionGateway(session, ErpClient(transport=httpx.MockTransport(handler)))
+        outcome = await gateway.submit(case, gateway.build_payload(case), verifier_passed=True)
+        assert outcome.status == "unknown"
+        assert not outcome.verified
+    finally:
+        get_settings.cache_clear()
 
 
 def test_idempotency_key_is_stable_and_payload_sensitive():

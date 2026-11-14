@@ -10,7 +10,6 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.config import get_settings
-from packages.core.locks import case_lock
 from packages.core.models import Case, CaseStatus, Document
 from packages.core.permissions import Action
 from packages.core.state_machine import CaseEvent, GuardFailedError, TransitionError, transition
@@ -22,7 +21,7 @@ from packages.documents.validation import DocumentValidationError, safe_filename
 from packages.gateway.factory import get_gateway
 from packages.orchestrator.orchestrator import CaseOrchestrator
 
-from ..deps import get_role, get_user_id, require
+from ..deps import get_role, get_user_id, lock_case, require, require_case_owner
 from ..schemas.case import CaseCreate, CaseDetail, CaseOut, RunRequest, RunResponse, TraceEventOut
 from ..services.case_service import build_case_detail
 from packages.core.db import get_session
@@ -52,7 +51,7 @@ async def create_case(
     trace_id = new_id("trace")
     case = Case(
         id=case_id,
-        employee_id=payload.employee_id or user_id,
+        employee_id=user_id,
         category=payload.category,
         amount=payload.amount,
         description=payload.description,
@@ -65,7 +64,7 @@ async def create_case(
         trace_id=trace_id,
         event_type=EVENT_CASE_CREATED,
         actor=user_id,
-        payload={"input": payload.model_dump()},
+        payload={"input": payload.model_dump() | {"employee_id": user_id}},
     )
     await session.commit()
     await session.refresh(case)
@@ -101,13 +100,13 @@ async def get_case(
     user_id=Depends(get_user_id),
 ) -> CaseDetail:
     case = await _get_case(session, case_id)
-    if role.value == "employee" and case.employee_id != user_id:
-        require(role, Action.VIEW_PENDING_CASES)  # 员工越权 → 403
+    require_case_owner(role, user_id, case.employee_id)
     detail = await build_case_detail(session, case)
     return CaseDetail(**CaseOut.model_validate(case).model_dump(), **detail)
 
 
-@router.post("/cases/{case_id}/documents", status_code=201)
+@router.post("/cases/{case_id}/documents", status_code=201,
+             dependencies=[Depends(get_role), Depends(lock_case, scope="function")])
 async def upload_document(
     case_id: str,
     file: UploadFile = File(...),
@@ -119,8 +118,9 @@ async def upload_document(
     """上传文档并立即完成解析与字段抽取（文档 §7.1）。"""
     require(role, Action.MODIFY_FIELDS)
     case = await _get_case(session, case_id)
-    if role.value == "employee" and case.employee_id != user_id:
-        raise HTTPException(status_code=403, detail="无权向他人案件上传材料")
+    require_case_owner(role, user_id, case.employee_id)
+    if case.status not in {CaseStatus.CREATED.value, CaseStatus.INGESTED.value, CaseStatus.NEEDS_INFO.value}:
+        raise HTTPException(status_code=409, detail="当前状态不可添加材料，请先申请退回补件")
 
     filename = safe_filename(file.filename)
     suffix = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
@@ -197,10 +197,15 @@ async def get_page_image(
     document_id: str,
     page_no: int,
     session: AsyncSession = Depends(get_session),
+    role=Depends(get_role),
+    user_id=Depends(get_user_id),
 ):
     """返回文档页面原图（证据查看器使用，文档 §16.2）。"""
     from packages.core.models import DocumentPage
 
+    require(role, Action.VIEW_TRACE)
+    case = await _get_case(session, case_id)
+    require_case_owner(role, user_id, case.employee_id)
     doc = await session.get(Document, document_id)
     if doc is None or doc.case_id != case_id:
         raise HTTPException(status_code=404, detail="文档不存在")
@@ -224,10 +229,11 @@ async def get_page_image(
         media_type = "image/jpeg"
     elif content[:4] == b"RIFF" and content[8:12] == b"WEBP":
         media_type = "image/webp"
-    return Response(content=content, media_type=media_type)
+    return Response(content=content, media_type=media_type, headers={"Cache-Control": "private, no-store"})
 
 
-@router.post("/cases/{case_id}/run", response_model=RunResponse)
+@router.post("/cases/{case_id}/run", response_model=RunResponse,
+             dependencies=[Depends(get_role), Depends(lock_case, scope="function")])
 async def run_case(
     case_id: str,
     payload: RunRequest | None = None,
@@ -238,19 +244,25 @@ async def run_case(
     """启动工作流（文档 §15：POST /cases/{id}/run）。"""
     require(role, Action.MODIFY_FIELDS)
     case = await _get_case(session, case_id)
-    if role.value == "employee" and case.employee_id != user_id:
-        raise HTTPException(status_code=403, detail="无权运行他人案件")
+    require_case_owner(role, user_id, case.employee_id)
 
-    if case.status in {CaseStatus.COMPLETED.value, CaseStatus.REJECTED.value, CaseStatus.ROLLED_BACK.value}:
+    if case.status in {
+        CaseStatus.COMPLETED.value, CaseStatus.REJECTED.value, CaseStatus.ROLLED_BACK.value, CaseStatus.FAILED.value,
+    }:
         raise HTTPException(status_code=409, detail=f"案件已终结（{case.status}），不可重跑")
-    if case.status in {CaseStatus.EXECUTING.value}:
-        raise HTTPException(status_code=409, detail="案件正在执行 ERP，请稍后查询")
+    if case.status in {CaseStatus.EXECUTING.value, CaseStatus.WAITING_APPROVAL.value, CaseStatus.ESCALATED.value}:
+        raise HTTPException(status_code=409, detail="请在审核工作台或当前处理环节继续操作")
 
     options = payload or RunRequest()
+    if get_settings().is_production and options.mode != "single_agent_verifier":
+        raise HTTPException(status_code=403, detail="生产案件必须使用标准审核模式")
     # 同一案件串行编排：多副本部署时由 Redis 锁保证，单副本降级为进程内锁
-    async with case_lock(case_id):
-        orchestrator = CaseOrchestrator(session, get_gateway(), mode=options.mode, actor=user_id)
-        result = await orchestrator.run(case_id, auto_submit=options.auto_submit)
+    orchestrator = CaseOrchestrator(session, get_gateway(), mode=options.mode, actor=user_id)
+    result = await orchestrator.run(
+        case_id, auto_submit=options.auto_submit and (
+            not get_settings().is_production or get_settings().allow_auto_submit
+        ),
+    )
 
     return RunResponse(
         case_id=case_id,
@@ -271,7 +283,8 @@ async def run_case(
     )
 
 
-@router.post("/cases/{case_id}/retry", response_model=RunResponse)
+@router.post("/cases/{case_id}/retry", response_model=RunResponse,
+             dependencies=[Depends(get_role), Depends(lock_case, scope="function")])
 async def retry_case(
     case_id: str,
     payload: RunRequest | None = None,
@@ -285,6 +298,10 @@ async def retry_case(
     """
     require(role, Action.MODIFY_FIELDS)
     case = await _get_case(session, case_id)
+    require_case_owner(role, user_id, case.employee_id)
+    options = payload or RunRequest()
+    if get_settings().is_production and options.mode != "single_agent_verifier":
+        raise HTTPException(status_code=403, detail="生产案件必须使用标准审核模式")
 
     if case.status in {
         CaseStatus.NEEDS_INFO.value,
@@ -293,7 +310,6 @@ async def retry_case(
         CaseStatus.VALIDATED.value,
         CaseStatus.DECIDED.value,
         CaseStatus.VERIFIED.value,
-        CaseStatus.ESCALATED.value,
     }:
         # 回到可继续编排的状态：NEEDS_INFO 补材料后重新抽取
         if case.status == CaseStatus.NEEDS_INFO.value:
@@ -310,10 +326,12 @@ async def retry_case(
     elif case.status != CaseStatus.CREATED.value:
         raise HTTPException(status_code=409, detail=f"当前状态 {case.status} 不支持重试")
 
-    options = payload or RunRequest()
-    async with case_lock(case_id):
-        orchestrator = CaseOrchestrator(session, get_gateway(), mode=options.mode, actor=user_id)
-        result = await orchestrator.run(case_id, auto_submit=options.auto_submit)
+    orchestrator = CaseOrchestrator(session, get_gateway(), mode=options.mode, actor=user_id)
+    result = await orchestrator.run(
+        case_id, auto_submit=options.auto_submit and (
+            not get_settings().is_production or get_settings().allow_auto_submit
+        ),
+    )
     return RunResponse(
         case_id=case_id,
         status=result.status,
@@ -338,8 +356,11 @@ async def get_trace(
     case_id: str,
     session: AsyncSession = Depends(get_session),
     role=Depends(get_role),
+    user_id=Depends(get_user_id),
 ) -> list[TraceEventOut]:
     require(role, Action.VIEW_TRACE)
+    case = await _get_case(session, case_id)
+    require_case_owner(role, user_id, case.employee_id)
     events = await list_trace(session, case_id)
     return [TraceEventOut.model_validate(e) for e in events]
 
@@ -349,10 +370,12 @@ async def replay_case(
     case_id: str,
     session: AsyncSession = Depends(get_session),
     role=Depends(get_role),
+    user_id=Depends(get_user_id),
 ) -> dict[str, Any]:
     """确定性回放（文档 §18.2）：按顺序重建案件处理过程，不产生任何副作用。"""
     require(role, Action.VIEW_TRACE)
     case = await _get_case(session, case_id)
+    require_case_owner(role, user_id, case.employee_id)
     events = await list_trace(session, case_id)
 
     timeline: list[dict[str, Any]] = []

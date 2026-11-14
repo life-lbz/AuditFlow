@@ -107,10 +107,19 @@ services:
       # 接入真实 ERP 时在此填写；未填时应用会把 ERP 调用标记为 degraded（不阻断流程）
       MOCK_ERP_URL: ${MOCK_ERP_URL:-}
       MOCK_ERP_INPROCESS: "false"
+      ERP_BASE_URL: ${ERP_BASE_URL:-}
+      ERP_API_TOKEN: ${ERP_API_TOKEN:-}
+      ALLOW_AUTO_SUBMIT: ${ALLOW_AUTO_SUBMIT:-false}
       MODEL_PROVIDER: ${MODEL_PROVIDER:-stub}
       MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
       MODEL_NAME: ${MODEL_NAME:-qwen2.5-7b-instruct}
+      VISION_MODEL_NAME: ${VISION_MODEL_NAME:-}
+      VISION_BASE_URL: ${VISION_BASE_URL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      RERANKER_MODEL: ${RERANKER_MODEL:-bge-reranker-v2-m3}
+      RERANKER_BASE_URL: ${RERANKER_BASE_URL:-}
       # 生产必须显式提供强密钥；未设置时 compose 直接拒绝启动
       AUTH_MODE: token
       AUTH_SECRET: ${AUTH_SECRET:?请设置 AUTH_SECRET（例如 openssl rand -hex 32）}

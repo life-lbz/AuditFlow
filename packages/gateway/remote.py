@@ -106,6 +106,10 @@ class RemoteModelGateway(ModelGateway):
         timeout: float = 30.0,
         max_retries: int = 2,
         transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        embedding_base_url: str = "",
+        reranker_model: str = "",
+        reranker_base_url: str = "",
     ) -> None:
         if not base_url:
             raise RuntimeError(
@@ -115,6 +119,9 @@ class RemoteModelGateway(ModelGateway):
         self.api_key = api_key
         self.model = model or "default"
         self.embedding_model = embedding_model or model or "default"
+        self.embedding_base_url = (embedding_base_url or self.base_url).rstrip("/")
+        self.reranker_model = reranker_model or self.model
+        self.reranker_base_url = (reranker_base_url or self.base_url).rstrip("/")
         self.timeout = timeout
         self.max_retries = max_retries
         self._transport = transport
@@ -294,7 +301,7 @@ class RemoteModelGateway(ModelGateway):
     async def embed(self, texts: list[str]) -> list[list[float]]:
         async with self._new_client() as client:
             resp = await client.post(
-                f"{self.base_url}/embeddings",
+                f"{self.embedding_base_url}/embeddings",
                 headers=self._headers(),
                 json={"model": self.embedding_model, "input": texts},
             )
@@ -302,20 +309,24 @@ class RemoteModelGateway(ModelGateway):
             data = resp.json()
         return [item["embedding"] for item in data["data"]]
 
-    async def rerank(self, query: str, candidates: list[str], top_k: int = 5) -> list[tuple[int, float]]:
+    async def rerank(
+        self, query: str, candidates: list[str], top_k: int = 5, *, allow_fallback: bool = True,
+    ) -> list[tuple[int, float]]:
         """优先调用 /rerank；服务不支持时退化为两两相关性打分。"""
         try:
             async with self._new_client() as client:
                 resp = await client.post(
-                    f"{self.base_url}/rerank",
+                    f"{self.reranker_base_url}/rerank",
                     headers=self._headers(),
-                    json={"model": self.model, "query": query, "documents": candidates, "top_n": top_k},
+                    json={"model": self.reranker_model, "query": query, "documents": candidates, "top_n": top_k},
                 )
                 resp.raise_for_status()
                 data = resp.json()
             results = data.get("results") or []
             return [(int(r["index"]), float(r.get("relevance_score", 0.0))) for r in results][:top_k]
         except Exception:  # noqa: BLE001 - 服务不支持 rerank 属预期分支
+            if not allow_fallback:
+                raise
             q_vec = (await self.embed([query]))[0]
             c_vecs = await self.embed(candidates)
             scored = [

@@ -82,7 +82,8 @@ async def ingest_document(
         image_key = None
         if idx - 1 < len(parsed.page_images) and parsed.page_images[idx - 1] is not None:
             image_key = f"{storage_key}#page{idx}"
-            await storage.put(image_key, parsed.page_images[idx - 1] or b"", parsed.mime)
+            image_mime = "image/jpeg" if parsed.mime == "application/pdf" else parsed.mime
+            await storage.put(image_key, parsed.page_images[idx - 1] or b"", image_mime)
         session.add(
             DocumentPage(
                 id=new_id("pg"),

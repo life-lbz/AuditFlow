@@ -128,6 +128,10 @@ class EvalRunner:
         tags: list[str] | None = None,
         reset_cases: bool = True,
     ) -> EvalReport:
+        if self.settings.is_production or (
+            auto_submit and (self.settings.erp_base_url or not self.settings.mock_erp_inprocess)
+        ):
+            raise RuntimeError("请在独立评测环境运行，评测写入只支持进程内模拟 ERP")
         started = datetime.now(timezone.utc)
         t0 = time.perf_counter()
 

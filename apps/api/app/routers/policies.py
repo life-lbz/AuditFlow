@@ -16,7 +16,7 @@ from packages.retrieval.hybrid_search import HybridSearcher
 
 from ..deps import get_role, require
 
-router = APIRouter(tags=["policies"])
+router = APIRouter(tags=["policies"], dependencies=[Depends(get_role)])
 
 
 @router.get("/policies")

@@ -77,7 +77,12 @@ async def run_readiness(session: AsyncSession) -> dict:
     )
     checks = {name: asdict(result) for name, result in results}
 
-    if not checks["database"]["ok"]:
+    if not checks["database"]["ok"] or (
+        settings.is_production and (
+            not checks["storage"]["ok"]
+            or (settings.case_lock_backend == "redis" and not checks["redis"]["ok"])
+        )
+    ):
         status = "unavailable"
     elif all(item["ok"] for item in checks.values()):
         status = "ready"

@@ -64,13 +64,13 @@ class TwoLayerVerifier:
         )
         model_result = await self.gateway.verify(request)
 
-        if model_result.status == "failed":
+        if model_result.status != "passed":
             # 合并两层失败项，便于归因
             merged = sorted({*deterministic.failed_checks, *model_result.failed_checks})
             return VerificationResult(
                 status="failed",
                 reason=model_result.reason,
-                blocking=model_result.blocking,
+                blocking=True,
                 failed_checks=merged,
                 suggested_action=model_result.suggested_action or "retry_agent_once",
                 call=model_result.call,

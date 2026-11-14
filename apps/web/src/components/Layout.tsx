@@ -1,220 +1,87 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { API_BASE, api, getAccessToken, setAccessToken } from '../api';
+import { Alert, Button, ConfigProvider, Input, Layout as AntLayout, Menu, Select, Spin, theme } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
+import { useState } from 'react';
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { getAccessToken, setAccessToken } from '../api';
 import { ROLE_LABELS, useRole } from '../role';
 import type { Role } from '../types';
 
-const ROLES: Role[] = ['employee', 'reviewer', 'admin'];
-
-interface PageMeta {
-  title: string;
-  subtitle: string;
-}
-
-function pageMeta(pathname: string): PageMeta {
-  if (pathname === '/cases/new') {
-    return { title: '新建案件', subtitle: '登记报销信息，上传材料后启动智能审核' };
-  }
-  if (/^\/cases\/[^/]+\/trace\/?$/.test(pathname)) {
-    return { title: 'Trace 回放', subtitle: '按事件序列还原案件处理过程与决策依据' };
-  }
-  if (/^\/cases\/[^/]+\/?$/.test(pathname)) {
-    return { title: '案件详情', subtitle: '材料、字段、证据、规则与决策全景视图' };
-  }
-  if (pathname.startsWith('/review')) {
-    return { title: '审核中心', subtitle: '处理待审案件，执行人工复核与 ERP 提交' };
-  }
-  if (pathname.startsWith('/eval')) {
-    return { title: '评测面板', subtitle: '对照实验、质量指标与失败归因分析' };
-  }
-  return { title: '案件列表', subtitle: '智能费用审核工作台 · 全量案件与运行状态' };
-}
-
-function CaseIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-      <rect x="3" y="2.5" width="14" height="15" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M6.5 6.5h7M6.5 10h7M6.5 13.5h4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function PlusIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-      <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M10 6.5v7M6.5 10h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function ReviewIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-      <path d="M3 5.5h9M3 10h6M3 14.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <path d="m12 13 2.2 2.2L18 11.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function EvalIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-      <path d="M3.5 16.5V11M8 16.5V6.5M12.5 16.5V9M17 16.5V3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-interface NavItem {
-  to: string;
-  label: string;
-  icon: ReactNode;
-  end?: boolean;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  { to: '/cases', label: '案件列表', icon: <CaseIcon />, end: true },
-  { to: '/cases/new', label: '新建案件', icon: <PlusIcon /> },
-  { to: '/review', label: '审核中心', icon: <ReviewIcon /> },
-  { to: '/eval', label: '评测面板', icon: <EvalIcon /> },
-];
-
-/** 全局布局：深色侧边栏 + 顶部角色切换 + 内容区 */
 export function Layout() {
-  const { role, userId, setRole } = useRole();
-  const location = useLocation();
-  const meta = pageMeta(location.pathname);
-  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
-  const [tokenDraft, setTokenDraft] = useState(getAccessToken());
-  const [tokenSaved, setTokenSaved] = useState(false);
+  const { role, userId, setRole, authMode, signedIn, refreshIdentity } = useRole();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [token, setToken] = useState('');
+  const [loginError, setLoginError] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const employee = role === 'employee';
+  const items = [
+    { key: '/cases', label: employee ? '我的报销' : '报销台账' },
+    ...(employee ? [{ key: '/cases/new', label: '发起报销' }] : [{ key: '/review', label: '待我审核' }]),
+    ...(role === 'admin' && authMode === 'dev' ? [{ key: '/eval', label: '评测工具' }] : []),
+  ];
+  const selected = items.find((item) => item.key === pathname)?.key ?? '/cases';
 
-  // 轻量健康检查，仅用于侧边栏连接状态指示
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .health()
-      .then(() => {
-        if (!cancelled) setApiOnline(true);
-      })
-      .catch(() => {
-        if (!cancelled) setApiOnline(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  async function signIn() {
+    setChecking(true);
+    setAccessToken(token);
+    const valid = await refreshIdentity();
+    setChecking(false);
+    setLoginError(!valid);
+    if (valid) setToken('');
+    else setAccessToken('');
+  }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand__mark" aria-hidden="true">
-            AF
-          </div>
-          <div className="brand__text">
-            <span className="brand__name">AuditFlow</span>
-            <span className="brand__sub">智能费用审核</span>
-          </div>
+    <ConfigProvider locale={zhCN} theme={{
+      algorithm: theme.defaultAlgorithm,
+      token: { colorPrimary: '#245bb0', borderRadius: 6, colorBgLayout: '#f3f5f8' },
+    }}>
+      {authMode === 'loading' ? (
+        <div className="workspace-login"><Spin tip="正在连接报销工作台"><div /></Spin></div>
+      ) : authMode === 'unavailable' ? (
+        <div className="workspace-login">
+          <Alert type="error" showIcon message="暂时无法连接报销工作台" />
+          <Button onClick={() => window.location.reload()}>重新连接</Button>
         </div>
-
-        <div className="sidebar__section-label">工作台</div>
-        <nav className="nav" aria-label="主导航">
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) => `nav__item${isActive ? ' nav__item--active' : ''}`}
-            >
-              <span className="nav__icon">{item.icon}</span>
-              <span className="nav__label">{item.label}</span>
-            </NavLink>
-          ))}
-        </nav>
-
-        <div className="sidebar__spacer" />
-
-        <div className="sidebar__token">
-          <label className="sidebar__token-label" htmlFor="access-token">
-            访问令牌（token 模式）
-          </label>
-          <input
-            id="access-token"
-            className="sidebar__token-input"
-            type="password"
-            value={tokenDraft}
-            placeholder="粘贴 Bearer Token"
-            onChange={(event) => {
-              setTokenDraft(event.target.value);
-              setTokenSaved(false);
-            }}
-          />
-          <button
-            type="button"
-            className="sidebar__token-save"
-            onClick={() => {
-              setAccessToken(tokenDraft);
-              setTokenSaved(true);
-              api
-                .health()
-                .then(() => setApiOnline(true))
-                .catch(() => setApiOnline(false));
-            }}
-          >
-            {tokenSaved ? '已保存' : '保存令牌'}
-          </button>
-        </div>
-
-        <div className="sidebar__status">
-          <div className="sidebar__status-row">
-            <span className={`status-dot status-dot--${apiOnline === null ? 'idle' : apiOnline ? 'ok' : 'bad'}`} />
-            <span>
-              {apiOnline === null ? '检测 API 连接…' : apiOnline ? 'API 服务在线' : 'API 服务不可达'}
-            </span>
-          </div>
-          <div className="sidebar__api" title={API_BASE}>
-            {API_BASE}
-          </div>
-          <div className="sidebar__version">AuditFlow Web · v0.1</div>
-        </div>
-      </aside>
-
-      <div className="main-shell">
-        <header className="topbar">
-          <div className="topbar__title">
-            <h1>{meta.title}</h1>
-            <p>{meta.subtitle}</p>
-          </div>
-          <div className="topbar__actions">
-            <div className="identity">
-              <span className="identity__caption">当前身份</span>
-              <span className="identity__value">
-                {ROLE_LABELS[role]}
-                <code>{userId}</code>
-              </span>
+      ) : !signedIn ? (
+        <form className="workspace-login panel" onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
+          <h1>登录报销工作台</h1>
+          <label htmlFor="workspace-token">访问令牌</label>
+          <Input.Password id="workspace-token" value={token} onChange={(event) => setToken(event.target.value)} />
+          {loginError && <Alert type="error" showIcon message="登录失败，请检查访问令牌是否有效。" />}
+          <Button type="primary" htmlType="submit" loading={checking} disabled={!token.trim()}>登录</Button>
+        </form>
+      ) : (
+        <AntLayout className="workspace">
+          <header className="workspace-header">
+            <span className="workspace-brand">AuditFlow <span>报销工作台</span></span>
+            <div className="workspace-account">
+              <span>{ROLE_LABELS[role]} · {userId}</span>
+              {authMode === 'dev' ? (
+                <Select<Role>
+                  aria-label="本地演示身份"
+                  value={role}
+                  options={(Object.keys(ROLE_LABELS) as Role[]).map((value) => ({
+                    value, label: `演示：${ROLE_LABELS[value]}`,
+                  }))}
+                  onChange={(value) => { setRole(value); navigate('/cases'); }}
+                />
+              ) : getAccessToken() && (
+                <Button onClick={() => { setAccessToken(''); void refreshIdentity(); }}>退出登录</Button>
+              )}
             </div>
-            <div className="role-switch" role="group" aria-label="切换角色">
-              {ROLES.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  className={`role-switch__btn${item === role ? ' role-switch__btn--active' : ''}`}
-                  aria-pressed={item === role}
-                  onClick={() => {
-                    if (item !== role) setRole(item);
-                  }}
-                >
-                  {ROLE_LABELS[item]}
-                </button>
-              ))}
-            </div>
-          </div>
-        </header>
-
-        <main className="content">
-          <Outlet />
-        </main>
-      </div>
-    </div>
+          </header>
+          <nav className="workspace-nav" aria-label="主导航">
+            <Menu mode="horizontal" items={items} selectedKeys={[selected]} onClick={({ key }) => navigate(key)} />
+          </nav>
+          <AntLayout.Content className="workspace-content">
+            {(pathname.startsWith('/eval') && (role !== 'admin' || authMode !== 'dev'))
+              || (pathname === '/review' && employee)
+              || (pathname === '/cases/new' && !employee)
+              ? <Navigate to="/cases" replace /> : <Outlet />}
+          </AntLayout.Content>
+        </AntLayout>
+      )}
+    </ConfigProvider>
   );
 }

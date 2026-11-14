@@ -9,12 +9,23 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.core.config import get_settings
 from packages.core.db import get_session
 from packages.core.models import EvalCase, EvalRun
 from packages.gateway.factory import get_gateway
 from packages.evals.runner import EvalRunner
 
-router = APIRouter(tags=["eval"])
+from ..deps import get_role
+
+
+def require_eval_access(role=Depends(get_role)) -> None:
+    if get_settings().is_production:
+        raise HTTPException(status_code=404, detail="评测服务应独立部署")
+    if role.value != "admin":
+        raise HTTPException(status_code=403, detail="只有管理员可以访问评测")
+
+
+router = APIRouter(tags=["eval"], dependencies=[Depends(require_eval_access)])
 
 
 class EvalRunRequest(BaseModel):
@@ -41,6 +52,8 @@ async def start_eval_run(
     全量 120 条及 4 组对照实验请使用：
         python -m packages.evals.runner --compare --out data/eval_report.json
     """
+    if payload.auto_submit and (not get_settings().mock_erp_inprocess or get_settings().erp_base_url):
+        raise HTTPException(status_code=403, detail="评测提交只支持进程内模拟 ERP")
     runner = EvalRunner(session, get_gateway())
     report = await runner.run(
         suite=payload.suite,

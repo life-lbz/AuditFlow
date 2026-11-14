@@ -83,6 +83,39 @@ async def test_create_case_requires_permission(client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("auto_submit", [False, True])
+async def test_invoice_amount_disagreement_blocks_erp(client, auto_submit):
+    spec = find_case_spec("normal", category="meal")
+    created = await client.post(
+        "/cases", headers=EMPLOYEE_HEADERS,
+        json={"employee_id": "u_1001", "category": "meal", "amount": 99999, "description": spec["description"]},
+    )
+    case_id = created.json()["id"]
+    for document in spec["documents"]:
+        name = document["filename"]
+        content = (FIXTURES_DIR / spec["case_id"] / name).read_bytes()
+        if auto_submit:
+            content = content.replace(b"INV-2026-", b"INV-2027-").replace(b"2026-", b"2027-")
+        uploaded = await client.post(
+            f"/cases/{case_id}/documents", headers=EMPLOYEE_HEADERS,
+            files={"file": (name, content, "text/plain")}, data={"declared_type": document["type"]},
+        )
+        assert uploaded.status_code == 201
+    run = await client.post(
+        f"/cases/{case_id}/run", headers=EMPLOYEE_HEADERS, json={"auto_submit": auto_submit},
+    )
+    assert run.status_code == 200
+    if auto_submit:
+        assert run.json()["erp"]["status"] == "blocked"
+    else:
+        approval = await client.post(
+            f"/cases/{case_id}/approvals", headers=REVIEWER_HEADERS, json={"action": "approve"},
+        )
+        assert approval.status_code == 201
+        assert approval.json()["erp"]["status"] == "blocked"
+
+
+@pytest.mark.asyncio
 async def test_full_flow_via_api(client):
     """附录 C.1 路径：创建 → 上传三份材料 → 运行 → 待审批 → 批准并提交 ERP。"""
     spec = find_case_spec("normal", category="travel")

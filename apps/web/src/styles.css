@@ -3349,3 +3349,22 @@ button.chip:hover {
     gap: 14px;
   }
 }
+.workspace { min-height: 100vh; }
+.workspace-header {
+  background: #fff;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px clamp(16px, 4vw, 48px);
+  flex-wrap: wrap;
+}
+.workspace-brand { color: #183a68; font-size: 19px; font-weight: 700; }
+.workspace-brand span { color: #343f4b; margin-left: 12px; font-size: 15px; font-weight: 500; }
+.workspace-account { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.workspace-nav { padding: 0 clamp(16px, 4vw, 48px); background: #fff; border-bottom: 1px solid #e0e5ec; }
+.workspace-nav .ant-menu { border-bottom: 0; }
+.workspace-content { padding: 24px clamp(16px, 4vw, 48px); }
+.workspace .page-toolbar h1 { margin: 0; font-size: 24px; }
+.workspace-login { display: grid; gap: 16px; max-width: 420px; margin: 12vh auto; padding: 24px; }

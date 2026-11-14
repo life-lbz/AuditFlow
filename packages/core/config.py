@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +52,9 @@ class Settings(BaseSettings):
     mock_erp_url: str = "http://localhost:8010"
     # http：访问真实 Mock ERP 服务；inprocess：进程内 ASGI（测试 / 离线演示，无需 Docker）
     mock_erp_inprocess: bool = False
+    erp_base_url: str = ""
+    erp_api_token: str = ""
+    allow_auto_submit: bool = False
 
     # ---- API ----
     api_port: int = 8000
@@ -99,8 +103,11 @@ class Settings(BaseSettings):
     model_base_url: str = ""
     model_name: str = "qwen2.5-7b-instruct"
     vision_model_name: str = ""
+    vision_base_url: str = ""
     embedding_model: str = "bge-m3"
+    embedding_base_url: str = ""
     reranker_model: str = "bge-reranker-v2-m3"
+    reranker_base_url: str = ""
     model_timeout_secs: float = 30.0
     model_max_retries: int = 2
 
@@ -128,6 +135,11 @@ class Settings(BaseSettings):
     # ---- 路径 ----
     data_dir: Path = PROJECT_ROOT / "data"
     local_storage_dir: Path = PROJECT_ROOT / "data" / "_storage"
+
+    @field_validator("erp_base_url")
+    @classmethod
+    def trim_erp_url(cls, value: str) -> str:
+        return value.strip()
 
     @property
     def policies_dir(self) -> Path:

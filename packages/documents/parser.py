@@ -12,10 +12,15 @@
 from __future__ import annotations
 
 import io
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 
 MAX_FILE_BYTES = 20 * 1024 * 1024  # 单文件上限 20MB
+MAX_PDF_PAGES = 30
+MAX_RENDER_EDGE = 1600
+_PDF_RENDER_LOCK = Lock()
 
 TEXT_EXTENSIONS = {".txt", ".md", ".text"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"}
@@ -111,18 +116,38 @@ def _parse_pdf(data: bytes, filename: str, mime: str) -> ParsedDocument:
         raise DocumentParseError(f"PDF 解析失败: {exc}") from exc
 
     pages: list[str] = []
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise DocumentParseError(f"PDF 超过 {MAX_PDF_PAGES} 页，请拆分后上传")
     for page in reader.pages:
         try:
             pages.append(page.extract_text() or "")
         except Exception:  # noqa: BLE001 - 单页失败不应导致整份文档失败
             pages.append("")
 
-    has_text = any(p.strip() for p in pages)
+    images: list[bytes | None] = [None] * max(1, len(pages))
+    if pages and any(not text.strip() for text in pages):
+        import pypdfium2 as pdfium
+
+        try:
+            with _PDF_RENDER_LOCK, pdfium.PdfDocument(data) as pdf:
+                for index, text in enumerate(pages):
+                    if text.strip():
+                        continue
+                    with closing(pdf[index]) as page:
+                        edge = max(page.get_size())
+                        if edge <= 0:
+                            raise DocumentParseError("PDF 页面尺寸不合法")
+                        with closing(page.render(scale=min(2, MAX_RENDER_EDGE / edge))) as bitmap:
+                            buffer = io.BytesIO()
+                            bitmap.to_pil().convert("RGB").save(buffer, format="JPEG", quality=85)
+                            images[index] = buffer.getvalue()
+        except (pdfium.PdfiumError, ValueError) as exc:
+            raise DocumentParseError("无法渲染扫描 PDF，请检查文件或以图片形式上传") from exc
     return ParsedDocument(
         filename=filename,
         mime=mime,
         page_count=max(1, len(pages)),
         pages=pages or [""],
-        page_images=[None] * max(1, len(pages)),
-        has_text_layer=has_text,
+        page_images=images,
+        has_text_layer=any(p.strip() for p in pages),
     )

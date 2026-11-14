@@ -4,11 +4,12 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react';
-import { setApiIdentity } from './api';
+import { api, setApiIdentity } from './api';
 import type { Role } from './types';
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -27,6 +28,9 @@ interface RoleContextValue {
   role: Role;
   userId: string;
   setRole: (role: Role) => void;
+  authMode: 'loading' | 'dev' | 'token' | 'unavailable';
+  signedIn: boolean;
+  refreshIdentity: () => Promise<boolean>;
 }
 
 const RoleContext = createContext<RoleContextValue | null>(null);
@@ -42,7 +46,7 @@ function readStoredRole(): Role {
   } catch {
     // 忽略隐私模式下的存储异常
   }
-  return 'reviewer';
+  return 'employee';
 }
 
 export function RoleProvider({ children }: { children: ReactNode }) {
@@ -51,6 +55,30 @@ export function RoleProvider({ children }: { children: ReactNode }) {
     setApiIdentity(initial, ROLE_USER_IDS[initial]);
     return initial;
   });
+  const [authMode, setAuthMode] = useState<RoleContextValue['authMode']>('loading');
+  const [identity, setIdentity] = useState<{ role: Role; userId: string } | null>(null);
+
+  const refreshIdentity = useCallback(async () => {
+    try {
+      const user = await api.currentUser();
+      if (!isRole(user.role)) return false;
+      setIdentity({ role: user.role, userId: user.user_id });
+      return true;
+    } catch {
+      setIdentity(null);
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    api.authMode().then(({ mode }) => {
+      if (mode === 'dev') setAuthMode('dev');
+      else {
+        setAuthMode('token');
+        void refreshIdentity();
+      }
+    }).catch(() => setAuthMode('unavailable'));
+  }, [refreshIdentity]);
 
   const setRole = useCallback((next: Role) => {
     setRoleState(next);
@@ -63,8 +91,15 @@ export function RoleProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<RoleContextValue>(
-    () => ({ role, userId: ROLE_USER_IDS[role], setRole }),
-    [role, setRole],
+    () => ({
+      role: identity?.role ?? role,
+      userId: identity?.userId ?? ROLE_USER_IDS[role],
+      setRole,
+      authMode,
+      signedIn: authMode === 'dev' || identity !== null,
+      refreshIdentity,
+    }),
+    [role, setRole, authMode, identity, refreshIdentity],
   );
 
   return <RoleContext.Provider value={value}>{children}</RoleContext.Provider>;

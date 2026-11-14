@@ -29,6 +29,9 @@ def build_gateway(provider: str | None = None) -> ModelGateway:
             api_key=settings.model_api_key,
             model=settings.model_name,
             embedding_model=settings.embedding_model,
+            embedding_base_url=settings.embedding_base_url,
+            reranker_model=settings.reranker_model,
+            reranker_base_url=settings.reranker_base_url,
             timeout=settings.model_timeout_secs,
             max_retries=settings.model_max_retries,
         )

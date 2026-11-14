@@ -1,13 +1,16 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { EmptyState } from './components/EmptyState';
 import { RoleProvider } from './role';
 import { CaseList } from './pages/CaseList';
-import { CaseCreate } from './pages/CaseCreate';
-import { CaseDetailPage } from './pages/CaseDetail';
-import { Review } from './pages/Review';
-import { TracePage } from './pages/TracePage';
-import { EvalPanel } from './pages/EvalPanel';
+import { Loading } from './components/Loading';
+
+const CaseCreate = lazy(() => import('./pages/CaseCreate').then(({ CaseCreate }) => ({ default: CaseCreate })));
+const CaseDetailPage = lazy(() => import('./pages/CaseDetail').then(({ CaseDetailPage }) => ({ default: CaseDetailPage })));
+const Review = lazy(() => import('./pages/Review').then(({ Review }) => ({ default: Review })));
+const TracePage = lazy(() => import('./pages/TracePage').then(({ TracePage }) => ({ default: TracePage })));
+const EvalPanel = lazy(() => import('./pages/EvalPanel').then(({ EvalPanel }) => ({ default: EvalPanel })));
 
 function NotFound() {
   return (
@@ -30,6 +33,7 @@ export function App() {
   return (
     <RoleProvider>
       <BrowserRouter>
+        <Suspense fallback={<Loading label="正在打开页面…" />}>
         <Routes>
           <Route element={<Layout />}>
             <Route index element={<Navigate to="/cases" replace />} />
@@ -42,6 +46,7 @@ export function App() {
             <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </RoleProvider>
   );

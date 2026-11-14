@@ -27,21 +27,18 @@ class LockBusy(Exception):
 
 class _MemoryLocks:
     def __init__(self) -> None:
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._held: set[str] = set()
         self._guard = asyncio.Lock()
 
     async def acquire(self, key: str) -> None:
         async with self._guard:
-            lock = self._locks.setdefault(key, asyncio.Lock())
-        if lock.locked():
-            raise LockBusy(key)
-        await lock.acquire()
+            if key in self._held:
+                raise LockBusy(key)
+            self._held.add(key)
 
     async def release(self, key: str) -> None:
         async with self._guard:
-            lock = self._locks.get(key)
-        if lock and lock.locked():
-            lock.release()
+            self._held.discard(key)
 
 
 _memory = _MemoryLocks()
@@ -55,11 +52,15 @@ async def case_lock(case_id: str, *, ttl_seconds: int | None = None):
     key = f"lock:case:{case_id}"
     token = uuid.uuid4().hex
     client = await get_redis() if settings.case_lock_backend == "redis" else None
+    if settings.case_lock_backend == "redis" and client is None and settings.is_production:
+        raise LockBusy("案件锁服务不可用")
 
     if client is not None:
         try:
             acquired = await client.set(key, token, nx=True, px=ttl * 1000)
         except Exception:  # noqa: BLE001 - Redis 异常时退回内存锁
+            if settings.is_production:
+                raise LockBusy("案件锁服务不可用") from None
             acquired = None
         if acquired:
             try:

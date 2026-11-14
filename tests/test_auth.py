@@ -95,6 +95,25 @@ async def test_token_mode_blocks_employee_approval(client, token_mode):
 
 
 @pytest.mark.asyncio
+async def test_token_mode_uses_owner_for_creation_and_case_subresources(client, token_mode):
+    alice = {"Authorization": f"Bearer {create_token('alice', 'employee')}"}
+    bob = {"Authorization": f"Bearer {create_token('bob', 'employee')}"}
+    created = await client.post(
+        "/cases", headers=alice,
+        json={"employee_id": "bob", "category": "meal", "amount": 10},
+    )
+    assert created.status_code == 201
+    assert created.json()["employee_id"] == "alice"
+    path = f"/cases/{created.json()['id']}"
+    assert (await client.get(f"{path}/trace", headers=alice)).status_code == 200
+    for suffix in ("trace", "replay", "approvals", "documents/unknown/pages/1/image"):
+        assert (await client.get(f"{path}/{suffix}", headers=bob)).status_code == 403
+    assert (await client.post(f"{path}/retry", headers=bob)).status_code == 403
+    assert (await client.get(f"{path}/documents/unknown/pages/1/image")).status_code == 401
+    assert (await client.post("/eval/runs", json={"limit": 1})).status_code == 401
+
+
+@pytest.mark.asyncio
 async def test_token_mode_disables_issue_endpoint(client, token_mode):
     resp = await client.post("/auth/token", json={"user_id": "x", "role": "admin"})
     assert resp.status_code == 403

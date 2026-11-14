@@ -103,7 +103,7 @@ function extractDetail(data: unknown): string {
   return '';
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+function identityHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
     'X-Role': currentRole,
     'X-User-Id': currentUserId,
@@ -111,7 +111,17 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (accessToken) {
     headers.Authorization = `Bearer ${accessToken}`;
   }
+  return headers;
+}
 
+export async function fetchPageImage(path: string, signal: AbortSignal): Promise<Blob> {
+  const response = await fetch(apiUrl(path), { headers: identityHeaders(), signal });
+  if (!response.ok) throw new ApiError('无法读取票据原图', response.status);
+  return response.blob();
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers = identityHeaders();
   let body: BodyInit | undefined;
   if (options.formData) {
     body = options.formData;
@@ -169,6 +179,8 @@ function query(params: Record<string, string | number | boolean | undefined | nu
 }
 
 export const api = {
+  authMode: () => request<{ mode: string }>('/auth/mode'),
+  currentUser: () => request<{ role: Role; user_id: string }>('/auth/me'),
   // 系统
   health: () => request<{ status: string }>('/health'),
   systemInfo: () => request<SystemInfo>('/system/info'),

@@ -13,6 +13,7 @@ from fastapi import Header, HTTPException
 
 from packages.core.auth import AuthError, Identity, decode_token
 from packages.core.config import get_settings
+from packages.core.locks import case_lock
 from packages.core.permissions import Action, Role, check_permission
 
 
@@ -68,3 +69,13 @@ def get_user_id(
 def require(role: Role, action: Action) -> None:
     if not check_permission(role, action):
         raise HTTPException(status_code=403, detail=f"{role.value} not allowed to {action.value}")
+
+
+def require_case_owner(role: Role, user_id: str, employee_id: str) -> None:
+    if role == Role.EMPLOYEE and user_id != employee_id:
+        raise HTTPException(status_code=403, detail="无权访问其他员工的报销单")
+
+
+async def lock_case(case_id: str):
+    async with case_lock(case_id):
+        yield

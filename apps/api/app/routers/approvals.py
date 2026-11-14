@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.db import get_session
-from packages.core.locks import case_lock
 from packages.core.models import Approval, Case, CaseStatus
 from packages.core.permissions import Action
 from packages.core.state_machine import (
@@ -23,7 +22,7 @@ from packages.core.tracing import EVENT_APPROVAL_RECEIVED, emit_trace, new_id
 from packages.gateway.factory import get_gateway
 from packages.orchestrator.orchestrator import CaseOrchestrator
 
-from ..deps import get_role, get_user_id, require
+from ..deps import get_role, get_user_id, lock_case, require, require_case_owner
 from ..schemas.case import ApprovalCreate, ApprovalOut, CaseOut
 
 router = APIRouter(tags=["approvals"])
@@ -59,8 +58,13 @@ async def list_approvals(
     case_id: str,
     session: AsyncSession = Depends(get_session),
     role=Depends(get_role),
+    user_id=Depends(get_user_id),
 ) -> list[ApprovalOut]:
     require(role, Action.VIEW_TRACE)
+    case = await session.get(Case, case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="报销单不存在")
+    require_case_owner(role, user_id, case.employee_id)
     rows = (
         await session.execute(
             select(Approval).where(Approval.case_id == case_id).order_by(Approval.created_at)
@@ -69,7 +73,8 @@ async def list_approvals(
     return [ApprovalOut.model_validate(a) for a in rows]
 
 
-@router.post("/cases/{case_id}/approvals", status_code=201)
+@router.post("/cases/{case_id}/approvals", status_code=201,
+             dependencies=[Depends(get_role), Depends(lock_case, scope="function")])
 async def submit_approval(
     case_id: str,
     payload: ApprovalCreate,
@@ -148,18 +153,17 @@ async def submit_approval(
 
     # 批准后立即执行 ERP（文档 §13.3「批准并提交 ERP」）；锁住案件避免与 run/retry 并发
     if payload.action == "approve":
-        async with case_lock(case_id):
-            orchestrator = CaseOrchestrator(session, get_gateway(), actor=user_id)
-            run = await orchestrator.execute_after_approval(
-                case_id, approved_by=user_id, auto_submit=True
-            )
+        orchestrator = CaseOrchestrator(session, get_gateway(), actor=user_id)
+        run = await orchestrator.execute_after_approval(case_id, approved_by=user_id, auto_submit=True)
         await session.refresh(case)
         result.update(
             {
                 "status": case.status,
                 "erp": run.erp,
                 "errors": run.errors,
-                "detail": "已批准并提交 ERP",
+                "detail": "已完成入账" if case.status == CaseStatus.COMPLETED.value else (
+                    (run.erp or {}).get("message") or "已记录审批结果，请查看入账状态"
+                ),
             }
         )
     elif payload.action == "request_info":

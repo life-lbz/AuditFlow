@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { api, apiUrl, errorMessage } from '../api';
+import { api, errorMessage } from '../api';
 import { EmptyState } from '../components/EmptyState';
 import { EvidencePanel } from '../components/EvidencePanel';
 import { Loading } from '../components/Loading';
@@ -26,13 +26,6 @@ import { useRole } from '../role';
 import type { CaseDetail, RunResponse, UploadDocumentResponse } from '../types';
 
 const TERMINAL_STATUSES = ['COMPLETED', 'FAILED', 'ROLLED_BACK', 'REJECTED'];
-
-const RUN_MODES = [
-  { value: 'single_agent_verifier', label: '单 Agent + Verifier（默认）' },
-  { value: 'fixed_workflow', label: '固定工作流' },
-  { value: 'single_agent', label: '单 Agent' },
-  { value: 'single_agent_verifier_researcher', label: '单 Agent + Verifier + 检索' },
-];
 
 const DECLARED_TYPES = [
   { value: '', label: '自动识别类型' },
@@ -72,8 +65,6 @@ export function CaseDetailPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(flash);
 
-  const [runMode, setRunMode] = useState('single_agent_verifier');
-  const [autoSubmit, setAutoSubmit] = useState(false);
   const [runLoading, setRunLoading] = useState(false);
   const [runResult, setRunResult] = useState<RunResponse | null>(null);
 
@@ -118,7 +109,7 @@ export function CaseDetailPage() {
     setError('');
     setNotice('');
     try {
-      const payload = { auto_submit: autoSubmit, mode: runMode };
+      const payload = { auto_submit: false, mode: 'single_agent_verifier' };
       const result =
         kind === 'run' ? await api.runCase(id, payload) : await api.retryCase(id, payload);
       setRunResult(result);
@@ -247,50 +238,24 @@ export function CaseDetailPage() {
 
       <section className="panel action-panel">
         <div className="action-panel__controls">
-          <label className="field field--inline">
-            <span>编排模式</span>
-            <select value={runMode} onChange={(event) => setRunMode(event.target.value)}>
-              {RUN_MODES.map((mode) => (
-                <option key={mode.value} value={mode.value}>{mode.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={autoSubmit}
-              onChange={(event) => setAutoSubmit(event.target.checked)}
-            />
-            <span>允许低风险自动提交 ERP</span>
-          </label>
           <div className="action-panel__buttons">
             <button
               type="button"
               className="button button--primary"
               onClick={() => void handleRun('run')}
-              disabled={runLoading || isTerminal}
+              disabled={runLoading || isTerminal || ['WAITING_APPROVAL', 'EXECUTING', 'ESCALATED'].includes(detail.status)}
             >
-              {runLoading ? '执行中…' : '运行工作流'}
+              {runLoading ? '执行中…' : '提交审核'}
             </button>
             <button
               type="button"
               className="button"
               onClick={() => void handleRun('retry')}
-              disabled={runLoading || isTerminal}
+              disabled={runLoading || isTerminal || ['WAITING_APPROVAL', 'EXECUTING', 'ESCALATED'].includes(detail.status)}
             >
               重试 / 继续
             </button>
           </div>
-        </div>
-        <div className="action-panel__hint">
-          {isTerminal
-            ? '案件已进入终态，不可重新运行。'
-            : '运行会推进状态机；auto_submit=true 时低风险案件会直接写入 ERP。'}
-          {detail.allowed_events.length > 0 && (
-            <span className="action-panel__events">
-              允许事件：{detail.allowed_events.join(' / ')}
-            </span>
-          )}
         </div>
         {runLoading && <Loading compact label="工作流执行中，请稍候…" />}
       </section>
@@ -453,13 +418,6 @@ export function CaseDetailPage() {
                         <div className="ocr-page" key={page.page_no}>
                           <div className="ocr-page__head">
                             <span>第 {page.page_no} 页 OCR</span>
-                            {page.image_url ? (
-                              <a href={apiUrl(page.image_url)} target="_blank" rel="noreferrer">
-                                查看原图 ↗
-                              </a>
-                            ) : (
-                              <span className="muted">无原图</span>
-                            )}
                           </div>
                           <pre className="ocr-preview">{page.ocr_text || '（空）'}</pre>
                         </div>

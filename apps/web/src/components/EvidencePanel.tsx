@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { apiUrl } from '../api';
+import { fetchPageImage } from '../api';
 import { documentTypeLabel, formatPercent, formatAny } from '../format';
 import type { CaseDocument, EvidenceItem } from '../types';
 import { EmptyState } from './EmptyState';
@@ -115,6 +115,30 @@ export function EvidencePanel({
 
   const page = document?.pages.find((item) => item.page_no === pageNo) ?? document?.pages[0];
   const activeEvidence = evidence.find((item) => item.id === activeEvidenceId) ?? null;
+  const imagePath = page?.image_url;
+  const [image, setImage] = useState<{ path: string; url: string } | null>(null);
+  const [imageError, setImageError] = useState(false);
+
+  useEffect(() => {
+    setImage(null);
+    setImageError(false);
+    if (!imagePath) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    fetchPageImage(imagePath, controller.signal)
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setImage({ path: imagePath, url });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setImageError(true);
+      });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [imagePath]);
 
   useEffect(() => {
     setImageSize(null);
@@ -210,11 +234,11 @@ export function EvidencePanel({
         )}
 
         <div className="evidence-canvas">
-          {page?.image_url ? (
+          {imagePath && !imageError && page ? (
             <div className="evidence-image">
               <div className="evidence-image__frame">
                 <img
-                  src={apiUrl(page.image_url)}
+                  src={image?.path === imagePath ? image.url : undefined}
                   alt={`${document?.type_label ?? '文档'}第 ${page.page_no} 页`}
                   onLoad={(event) =>
                     setImageSize({

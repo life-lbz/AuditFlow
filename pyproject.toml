@@ -23,6 +23,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "orjson>=3.10",
     "pypdf>=6.0",
+    "pypdfium2>=4.30,<6",
     "pillow>=11.0",
     "reportlab>=4.2",
 ]

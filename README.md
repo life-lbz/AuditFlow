@@ -80,6 +80,52 @@ tests/           123 项 · 内存 SQLite · 0 外部依赖 · 含生产基线�
 
 ## 快速开始
 
+### Windows 本地工作台
+
+安装 Python 3.12+ 和 Node.js 22+ 后，在 `auditflow` 目录打开 PowerShell。首次运行初始化命令会安装依赖、迁移本地 SQLite，并生成制度和合成材料。
+
+```powershell
+./infra/local.ps1 -Action Prepare -Install
+./infra/local.ps1 -Action Api   # 单独终端
+./infra/local.ps1 -Action Web   # 单独终端
+./infra/local.ps1 -Action Smoke # API 启动后运行，验证上传、送审、人工批准和模拟入账
+```
+
+打开 http://127.0.0.1:5173 。员工从「发起报销」填写信息并上传材料，审核员从「待我审核」查看原件和处理结果。顶部身份切换用于本地演示。本地运行数据位于 `data/_tmp_local_stub`，服务绑定本机地址。
+
+Stub 演示请使用 `data/_tmp_local_stub/fixtures` 中的合成文本凭证。上传图片或扫描 PDF 后，需启用远程模型才能识别其中的文字。
+
+### AutoDL 模型代理
+
+在本地环境设置 `MODEL_BASE_URL`、`MODEL_API_KEY` 和 `MODEL_NAME`。若视觉、Embedding、重排经不同代理地址提供，分别填写 `VISION_BASE_URL`、`EMBEDDING_BASE_URL`、`RERANKER_BASE_URL` 及对应的模型名。各地址使用服务的 API 前缀，如 `http://127.0.0.1:18000/v1`。目前代理共享一个 API Key。
+
+取得 SSH 通道后，可用 SSH 本地端口转发，把代理服务保持在私网。先使用合成图片和文本验证代理，再建立单独的远程模型本地数据库和制度向量索引。
+
+```powershell
+./infra/local.ps1 -Action ModelCheck -Model Remote
+./infra/local.ps1 -Action Prepare -Model Remote
+./infra/local.ps1 -Action Api -Model Remote
+./infra/local.ps1 -Action Smoke -Model Remote
+```
+
+### ERP 和宿主系统
+
+独立运行时，AuditFlow 提供自己的报销台账、凭证上传和审批页面。作为子系统时，宿主可使用 Bearer Token 调用现有 REST 接口，创建报销单、上传材料、提交审核、读取结论及执行授权审批。可在开发环境通过 `/docs` 查看请求和响应契约。
+
+出站 ERP 对接可实现 `packages.erp.ErpAdapter` 并注入 `ActionGateway`，也可部署 HTTP 适配服务，在 `.env.prod` 中提供 `ERP_BASE_URL` 和可选的 `ERP_API_TOKEN`。适配服务负责 ERP 厂商的字段、单据类型、鉴权和状态映射。
+
+当前入账校验按单张发票报销设计，申请金额必须与可识别的发票金额一致。部分报销和多票合并需要单独定义金额分摊、证据匹配与查重规则。
+
+| HTTP 方法和路径 | 适配服务须提供的行为 |
+|---|---|
+| `POST /expenses` | 根据 `Idempotency-Key` 创建或返回同一张单据，返回 `erp_id` 和状态。 |
+| `POST /expenses/{erp_id}/submit` | 提交同一张单据，重复请求须安全。 |
+| `GET /expenses/{erp_id}` | 返回权威状态及 `case_id`、`employee_id`、`vendor`、`amount`。 |
+| `GET /expenses/{erp_id}/history` | 返回单据操作记录。 |
+| `GET /health` | 返回适配服务及其依赖的就绪状态。 |
+
+### 手动启动
+
 ```powershell
 # 后端
 conda create -n auditflow python=3.12 -y

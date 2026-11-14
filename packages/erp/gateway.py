@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.models import Case, ErpTransaction
 from ..core.tracing import EVENT_ERP_EXECUTED, emit_trace, new_id
-from .client import ErpClient, ErpClientError
+from .client import ErpAdapter, ErpClient, ErpClientError
 
 SUBMIT_ACTION = "submit_expense"
 
@@ -59,7 +60,7 @@ def compute_idempotency_key(case_id: str, action: str, payload: dict[str, Any]) 
 
 
 class ActionGateway:
-    def __init__(self, session: AsyncSession, client: ErpClient | None = None) -> None:
+    def __init__(self, session: AsyncSession, client: ErpAdapter | None = None) -> None:
         self.session = session
         self.client = client or ErpClient()
 
@@ -82,7 +83,7 @@ class ActionGateway:
         if not payload.get("employee_id"):
             errors.append("缺少 employee_id")
         amount = payload.get("amount")
-        if not isinstance(amount, (int, float)) or amount <= 0:
+        if not isinstance(amount, (int, float)) or not math.isfinite(amount) or amount <= 0:
             errors.append("金额必须为正数")
         if payload.get("category") not in {"travel", "meal", "office_supplies"}:
             errors.append(f"非法报销类型 {payload.get('category')}")
@@ -139,9 +140,7 @@ class ActionGateway:
                 )
             if existing.erp_id:
                 # 上次提交结果不明（如超时）→ 只查不写（文档 §14.3）
-                outcome = await self._verify_existing(case, existing, payload, trace_id)
-                if outcome.status in {"confirmed", "submitted"}:
-                    return outcome
+                return await self._verify_existing(case, existing, payload, trace_id)
 
         payload_hash = hashlib.sha256(
             json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -186,15 +185,16 @@ class ActionGateway:
                     )
 
         if erp_record is None:
-            txn.status = "failed"
+            uncertain = isinstance(last_error, ErpClientError) and last_error.uncertain
+            txn.status = "unknown" if uncertain else "failed"
             txn.result_json = {"error": str(last_error)}
             await self.session.flush()
-            await self._trace(case.id, trace_id, "failed", txn, payload, error_code="erp_unreachable")
+            await self._trace(case.id, trace_id, txn.status, txn, payload, error_code="erp_unreachable")
             return GatewayOutcome(
-                status="failed",
+                status=txn.status,
                 transaction_id=txn.id,
                 idempotency_key=idem,
-                compensation="none_required",
+                compensation=None if uncertain else "none_required",
                 message=f"ERP 创建单据失败：{last_error}",
             )
 
@@ -209,6 +209,8 @@ class ActionGateway:
             try:
                 await self.client.submit_expense(erp_id)
             except ErpClientError as exc:
+                if exc.uncertain:
+                    return await self._verify_existing(case, txn, payload, trace_id)
                 # 提交失败但单据已创建 → 记录补偿动作（文档 §11.3-7）
                 txn.status = "failed"
                 txn.result_json = {**(txn.result_json or {}), "submit_error": str(exc)}
@@ -317,13 +319,17 @@ class ActionGateway:
     @staticmethod
     def _compare(payload: dict[str, Any], record: dict[str, Any]) -> list[str]:
         mismatches: list[str] = []
-        if record.get("case_id") and record["case_id"] != payload.get("case_id"):
-            mismatches.append(f"case_id 不一致: {record['case_id']} != {payload.get('case_id')}")
-        rec_amount = record.get("amount")
-        if rec_amount is not None and abs(float(rec_amount) - float(payload.get("amount", 0))) > 0.01:
-            mismatches.append(f"金额不一致: {rec_amount} != {payload.get('amount')}")
-        if record.get("vendor") and payload.get("vendor") and record["vendor"] != payload["vendor"]:
-            mismatches.append(f"供应商不一致: {record['vendor']} != {payload['vendor']}")
+        for name in ("case_id", "employee_id", "vendor"):
+            if record.get(name) != payload.get(name):
+                mismatches.append(f"{name} 缺失或不一致")
+        try:
+            amount = float(record["amount"])
+            if not math.isfinite(amount) or not math.isclose(
+                amount, float(payload["amount"]), rel_tol=0, abs_tol=0.000001
+            ):
+                mismatches.append("金额不一致")
+        except (KeyError, TypeError, ValueError):
+            mismatches.append("金额缺失或无效")
         return mismatches
 
     async def _find_transaction(self, idem: str) -> ErpTransaction | None:

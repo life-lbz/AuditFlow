@@ -20,8 +20,19 @@ from packages.core.state_machine import TERMINAL_STATES
 from packages.core.tracing import EVENT_VERIFIER_FINISHED
 from packages.erp.client import ErpClient
 from packages.gateway.factory import get_gateway
+from ..deps import get_role, get_user_id
 
 router = APIRouter(tags=["system"])
+
+
+@router.get("/auth/mode")
+async def auth_mode() -> dict[str, str]:
+    return {"mode": get_settings().auth_mode.strip().lower()}
+
+
+@router.get("/auth/me")
+async def current_user(role=Depends(get_role), user_id=Depends(get_user_id)) -> dict[str, str]:
+    return {"role": role.value, "user_id": user_id}
 
 
 class TokenRequest(BaseModel):

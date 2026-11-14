@@ -41,6 +41,29 @@ def test_missing_base_url_raises():
 
 
 @pytest.mark.asyncio
+async def test_remote_routes_embedding_and_rerank_to_separate_endpoints():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        if request.url.path.endswith("/embeddings"):
+            assert request.url.host == "embed.test"
+            assert payload["model"] == "embed-model"
+            return httpx.Response(200, json={"data": [{"embedding": [1.0, 0.0]}]})
+        assert request.url.host == "rank.test"
+        assert request.url.path == "/v1/rerank"
+        assert payload["model"] == "rank-model"
+        return httpx.Response(200, json={"results": [{"index": 1, "relevance_score": 0.9}]})
+
+    gateway = RemoteModelGateway(
+        base_url="https://chat.test/v1", model="chat-model",
+        embedding_model="embed-model", embedding_base_url="https://embed.test/v1",
+        reranker_model="rank-model", reranker_base_url="https://rank.test/v1",
+        transport=httpx.MockTransport(handler),
+    )
+    assert await gateway.embed(["test"]) == [[1.0, 0.0]]
+    assert await gateway.rerank("query", ["first", "second"]) == [(1, 0.9)]
+
+
+@pytest.mark.asyncio
 async def test_extract_structured_parses_fenced_json():
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.dumps(

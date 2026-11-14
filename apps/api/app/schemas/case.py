@@ -11,9 +11,9 @@ from packages.core.models import CaseStatus
 
 
 class CaseCreate(BaseModel):
-    employee_id: str = Field(min_length=1, max_length=64)
+    employee_id: str | None = Field(default=None, min_length=1, max_length=64)
     category: str = Field(pattern="^(travel|meal|office_supplies)$")
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, allow_inf_nan=False)
     description: str = ""
 
 

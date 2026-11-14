@@ -83,31 +83,40 @@ class RemoteVlmOcr(OcrBackend):
         self.timeout = timeout
 
     async def recognize(self, parsed: ParsedDocument, sidecar_text: str | None = None) -> OcrResult:
-        if not parsed.page_images or parsed.page_images[0] is None:
+        if not any(parsed.page_images):
             return OcrResult(pages=list(parsed.pages), backend=self.name)
-        image_b64 = base64.b64encode(parsed.page_images[0]).decode("ascii")
+        pages = list(parsed.pages)
+        errors: list[str] = []
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        async with httpx.AsyncClient(timeout=self.timeout, headers=headers) as client:
+            for index, image in enumerate(parsed.page_images):
+                if image is None or pages[index].strip():
+                    continue
+                mime = "image/jpeg" if parsed.mime == "application/pdf" else parsed.mime
+                try:
+                    pages[index] = await self._recognize_page(client, image, mime)
+                except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+                    errors.append(f"第 {index + 1} 页 OCR 失败：{type(exc).__name__}")
+        return OcrResult(pages=pages, backend=self.name, degraded=bool(errors), error="；".join(errors) or None)
+
+    async def _recognize_page(self, client: httpx.AsyncClient, image: bytes, mime: str) -> str:
+        image_b64 = base64.b64encode(image).decode("ascii")
         payload = {
             "model": self.model,
             "messages": [
                 {"role": "user", "content": [
                     {"type": "text", "text": "请逐行输出图片中的全部文字，保持原始顺序，不要解释。"},
-                    {"type": "image_url", "image_url": {"url": f"data:{parsed.mime};base64,{image_b64}"}},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{image_b64}"}},
                 ]},
             ],
             "temperature": 0.0,
         }
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-            text = data["choices"][0]["message"]["content"]
-            return OcrResult(pages=[text], backend=self.name)
-        except Exception as exc:  # noqa: BLE001 - OCR 失败不应中断整条流程
-            return OcrResult(pages=[""], backend=self.name, degraded=True, error=str(exc))
+        response = await client.post(f"{self.base_url}/chat/completions", json=payload)
+        response.raise_for_status()
+        text = response.json()["choices"][0]["message"]["content"]
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("OCR 未返回有效文本")
+        return text
 
 
 @functools.lru_cache(maxsize=1)
@@ -116,7 +125,7 @@ def get_ocr_backend() -> OcrBackend:
     provider = (settings.model_provider or "stub").strip().lower()
     if provider in {"openai_compatible", "openai", "vllm", "remote"} and settings.model_base_url:
         return RemoteVlmOcr(
-            base_url=settings.model_base_url,
+            base_url=settings.vision_base_url or settings.model_base_url,
             api_key=settings.model_api_key,
             model=settings.vision_model_name or settings.model_name,
             timeout=settings.ocr_timeout_secs,

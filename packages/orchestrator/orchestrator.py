@@ -31,6 +31,7 @@ from ..core.models import (
     Evidence,
     ExtractedField,
     Check,
+    TraceEvent,
 )
 from ..core.state_machine import (
     CaseEvent,
@@ -272,6 +273,16 @@ class CaseOrchestrator:
         case = await self._reload(case_id)
         if auto_submit:
             decision = await self._latest_decision(case_id)
+            verification = (
+                await self.session.execute(
+                    select(TraceEvent)
+                    .where(TraceEvent.case_id == case_id, TraceEvent.event_type == EVENT_VERIFIER_FINISHED)
+                    .order_by(TraceEvent.created_at.desc(), TraceEvent.id.desc())
+                    .limit(1)
+                )
+            ).scalars().first()
+            if verification and verification.payload_json:
+                result.verifier_status = verification.payload_json.get("status", "")
             await self._execute_erp(case, decision, result, trace_id, approved_by=approved_by)
         else:
             result.status = case.status
@@ -805,16 +816,38 @@ class CaseOrchestrator:
         approved_by: str | None,
     ) -> None:
         gateway = ActionGateway(self.session)
-        vendor = str(
-            (await load_case_fields(self.session, case.id)).values.get("vendor") or ""
-        )
+        fields = await load_case_fields(self.session, case.id)
+        invoice_ids = (
+            await self.session.scalars(
+                select(Document.id).where(Document.case_id == case.id, Document.type == DocumentType.INVOICE.value)
+            )
+        ).all()
+        try:
+            amount = Decimal(str(fields.by_document[invoice_ids[0]]["amount"])) if len(invoice_ids) == 1 else None
+            matches = (
+                amount is not None and amount.is_finite() and amount > 0
+                and amount == Decimal(str(case.amount))
+            )
+        except (InvalidOperation, KeyError):
+            matches = False
+        if not matches or decision is None or result.verifier_status != "passed":
+            message = (
+                "请提供一张金额明确且与申请金额一致的发票"
+                if not matches else "缺少已通过校验的审核结论"
+            )
+            result.errors.append(message)
+            result.erp = {"status": "blocked", "message": message}
+            await self._advance(case, CaseEvent.ERP_UNKNOWN, result, trace_id, context={"reason": message})
+            result.status = (await self._reload(case.id)).status
+            return
+        vendor = str(fields.values.get("vendor") or "")
         payload = gateway.build_payload(case, vendor=vendor, description=case.description or "")
 
         outcome = await gateway.submit(
             case,
             payload,
             approved_by=approved_by,
-            verifier_passed=result.verifier_status in {"passed", ""},
+            verifier_passed=result.verifier_status == "passed",
             trace_id=trace_id,
         )
         result.erp = outcome.as_dict()
@@ -901,3 +934,4 @@ def _coerce(raw: Any) -> Any:
     except ValueError:
         pass
     return text
+from decimal import Decimal, InvalidOperation
