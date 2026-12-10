@@ -33,6 +33,8 @@ class CaseEvent(str, enum.Enum):
     EVIDENCE_MISSING = "evidence_missing"
     HIGH_RISK_CONFLICT = "high_risk_conflict"
     FATAL_ERROR = "fatal_error"
+    # 材料/关键字段被人工修订：案件回到 EXTRACTED，旧结论失效后需重新审核
+    FIELDS_REVISED = "fields_revised"
 
 
 class TransitionError(Exception):
@@ -129,6 +131,24 @@ TRANSITIONS: tuple[Transition, ...] = (
                guard=_reviewer_authorized, side_effect="人工核查后驳回落库", retry_policy="不自动重试"),
     Transition(CaseEvent.COMPENSATED, CaseStatus.EXECUTING, CaseStatus.ROLLED_BACK,
                side_effect="记录 ERP 补偿结果", retry_policy="补偿失败转人工"),
+    # ---- 字段人工修订：任何已产生结论的阶段都回到 EXTRACTED 重新审核 ----
+    *(
+        Transition(CaseEvent.FIELDS_REVISED, status, CaseStatus.EXTRACTED,
+                   side_effect="作废旧决策与审批，重新执行规则与验证", retry_policy="等待重新送审")
+        for status in (
+            CaseStatus.NEEDS_INFO,
+            CaseStatus.EXTRACTED,
+            CaseStatus.EVIDENCE_READY,
+            CaseStatus.VALIDATED,
+            CaseStatus.DECIDED,
+            CaseStatus.VERIFIED,
+            CaseStatus.WAITING_APPROVAL,
+            CaseStatus.ESCALATED,
+        )
+    ),
+    # ---- 入账核对后由人工核对员确认完成（允许从 ESCALATED 直接收口） ----
+    Transition(CaseEvent.ERP_CONFIRMED, CaseStatus.ESCALATED, CaseStatus.COMPLETED,
+               side_effect="核对下游状态后确认入账", retry_policy="只查不写"),
 )
 
 # 任意活动状态 -> FAILED（fatal_error）

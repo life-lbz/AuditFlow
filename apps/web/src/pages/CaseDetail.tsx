@@ -13,17 +13,19 @@ import {
   checkStatusLabel,
   decisionLabel,
   documentTypeLabel,
+  executionStatusLabel,
   formatAny,
   formatCurrency,
   formatDateTime,
   formatPercent,
+  REASON_CODE_LABELS,
   ruleLabel,
   severityLabel,
   shortJson,
   truncateMiddle,
 } from '../format';
 import { useRole } from '../role';
-import type { CaseDetail, RunResponse, UploadDocumentResponse } from '../types';
+import type { CaseDetail, FieldReviseResult, ReconcileResult, RunResponse, UploadDocumentResponse } from '../types';
 
 const TERMINAL_STATUSES = ['COMPLETED', 'FAILED', 'ROLLED_BACK', 'REJECTED'];
 
@@ -76,6 +78,20 @@ export function CaseDetailPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [activeEvidenceId, setActiveEvidenceId] = useState<string | null>(null);
+  const [reconcileLoading, setReconcileLoading] = useState(false);
+  const [reconcileResult, setReconcileResult] = useState<ReconcileResult | null>(null);
+  const [editingField, setEditingField] = useState<{
+    documentId: string;
+    fieldId: string;
+    name: string;
+    value: string;
+  } | null>(null);
+  const [reviseValue, setReviseValue] = useState('');
+  const [reviseReason, setReviseReason] = useState('field_error');
+  const [reviseComment, setReviseComment] = useState('');
+  const [reviseLoading, setReviseLoading] = useState(false);
+  const [reviseResult, setReviseResult] = useState<FieldReviseResult | null>(null);
+  const [reviseError, setReviseError] = useState('');
 
   const loadDetail = useCallback(
     async (showLoading = true) => {
@@ -152,6 +168,57 @@ export function CaseDetailPage() {
     }
   }
 
+  async function handleReconcile() {
+    if (!id) return;
+    setReconcileLoading(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await api.reconcileCase(id);
+      setReconcileResult(result);
+      setNotice(`入账核对完成，案件状态：${result.status}`);
+      await loadDetail(false);
+    } catch (err: unknown) {
+      setError(errorMessage(err));
+    } finally {
+      setReconcileLoading(false);
+    }
+  }
+
+  function beginRevise(documentId: string, fieldId: string, name: string, value: string) {
+    setEditingField({ documentId, fieldId, name, value });
+    setReviseValue(value);
+    setReviseReason('field_error');
+    setReviseComment('');
+    setReviseResult(null);
+    setReviseError('');
+  }
+
+  async function handleRevise() {
+    if (!id || !editingField) return;
+    if (!reviseValue.trim()) {
+      setReviseError('字段值不能为空');
+      return;
+    }
+    setReviseLoading(true);
+    setReviseError('');
+    try {
+      const result = await api.reviseField(id, editingField.documentId, editingField.fieldId, {
+        value: reviseValue.trim(),
+        reason_code: reviseReason,
+        comment: reviseComment.trim(),
+      });
+      setReviseResult(result);
+      setEditingField(null);
+      setNotice(result.detail);
+      await loadDetail(false);
+    } catch (err: unknown) {
+      setReviseError(errorMessage(err));
+    } finally {
+      setReviseLoading(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="panel">
@@ -199,6 +266,21 @@ export function CaseDetailPage() {
           {error}
         </Notice>
       )}
+      {reviseResult && (
+        <Notice tone="success" title="字段已修订" onClose={() => setReviseResult(null)}>
+          {reviseResult.field_name}：{reviseResult.old_value} → {reviseResult.normalized_value}
+          （材料版本 v{reviseResult.content_version}，旧结论已失效）
+        </Notice>
+      )}
+      {reconcileResult && (
+        <Notice
+          tone={reconcileResult.status === 'COMPLETED' ? 'success' : 'warning'}
+          title={`入账核对：${executionStatusLabel(reconcileResult.status)}`}
+          onClose={() => setReconcileResult(null)}
+        >
+          {(reconcileResult.errors[0] as string) || '已按原幂等键完成下游状态核对'}
+        </Notice>
+      )}
 
       <section className="case-hero">
         <div className="case-hero__main">
@@ -212,6 +294,8 @@ export function CaseDetailPage() {
             <div><span>类型</span><strong>{categoryLabel(detail.category)}</strong></div>
             <div><span>金额</span><strong className="num">{formatCurrency(detail.amount)}</strong></div>
             <div><span>状态版本</span><strong>v{detail.state_version}</strong></div>
+            <div><span>材料版本</span><strong>v{detail.content_version}</strong></div>
+            <div><span>送审轮次</span><strong>第 {detail.submission_round} 轮</strong></div>
             <div><span>创建时间</span><strong>{formatDateTime(detail.created_at)}</strong></div>
             <div><span>更新时间</span><strong>{formatDateTime(detail.updated_at)}</strong></div>
           </div>
@@ -449,6 +533,8 @@ export function CaseDetailPage() {
                       <th>值</th>
                       <th className="th-progress">置信度</th>
                       <th>来源文档</th>
+                      <th>来源</th>
+                      <th className="ta-right">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -458,17 +544,81 @@ export function CaseDetailPage() {
                           <span className="field-name">{field.label || name}</span>
                           <code className="field-key">{name}</code>
                         </td>
-                        <td className="field-value">{formatAny(field.value)}</td>
+                        <td className="field-value">
+                          {formatAny(field.value)}
+                          {field.revision ? (
+                            <span className="badge badge--amber">已修订 v{field.revision}</span>
+                          ) : null}
+                        </td>
                         <td>
                           <ConfidenceBar value={field.confidence} />
                         </td>
                         <td className="muted">
                           {docTypeLabels[field.document_id] ?? truncateMiddle(field.document_id, 6, 4)}
                         </td>
+                        <td className="muted">{field.source === 'manual' ? '人工修订' : '模型抽取'}</td>
+                        <td className="ta-right">
+                          {field.field_id && !isTerminal && detail.status !== 'EXECUTING' && (
+                            <button
+                              type="button"
+                              className="button button--sm"
+                              onClick={() =>
+                                beginRevise(
+                                  field.document_id,
+                                  field.field_id as string,
+                                  field.label || name,
+                                  String(field.value),
+                                )
+                              }
+                            >
+                              修订
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {editingField && (
+              <div className="upload-form">
+                <div className="upload-result__head">
+                  <strong>修订字段：{editingField.name}</strong>
+                  <button type="button" className="button button--sm" onClick={() => setEditingField(null)}>
+                    取消
+                  </button>
+                </div>
+                <label className="field">
+                  <span>新值</span>
+                  <input value={reviseValue} onChange={(event) => setReviseValue(event.target.value)} />
+                </label>
+                <label className="field">
+                  <span>原因分类</span>
+                  <select value={reviseReason} onChange={(event) => setReviseReason(event.target.value)}>
+                    {Object.entries(REASON_CODE_LABELS).map(([code, label]) => (
+                      <option key={code} value={code}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>备注</span>
+                  <textarea
+                    rows={2}
+                    value={reviseComment}
+                    onChange={(event) => setReviseComment(event.target.value)}
+                    placeholder="说明修订依据，便于后续归因与回归"
+                  />
+                </label>
+                {reviseError && <Notice tone="error" onClose={() => setReviseError('')}>{reviseError}</Notice>}
+                <button
+                  type="button"
+                  className="button button--primary button--block"
+                  onClick={() => void handleRevise()}
+                  disabled={reviseLoading}
+                >
+                  {reviseLoading ? '保存中…' : '保存修订并作废旧结论'}
+                </button>
               </div>
             )}
           </section>
@@ -633,24 +783,92 @@ export function CaseDetailPage() {
             )}
           </section>
 
+          {detail.field_revisions.length > 0 && (
+            <section className="panel">
+              <div className="panel__head">
+                <div>
+                  <h3>字段修订记录</h3>
+                  <p className="panel__sub">{detail.field_revisions.length} 次人工修订</p>
+                </div>
+              </div>
+              <ul className="approval-list">
+                {detail.field_revisions.map((revision) => (
+                  <li key={revision.id}>
+                    <div className="approval-list__head">
+                      <span className="badge badge--amber">
+                        {REASON_CODE_LABELS[revision.reason_code] ?? revision.reason_code}
+                      </span>
+                      <span className="muted">v{revision.case_version} · {formatDateTime(revision.created_at)}</span>
+                    </div>
+                    <div className="approval-list__reviewer">
+                      {revision.field_name}：{revision.old_value} → {revision.new_value}
+                    </div>
+                    {revision.comment && <p className="approval-list__comment">{revision.comment}</p>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section className="panel">
             <div className="panel__head">
               <div>
-                <h3>ERP 事务</h3>
-                <p className="panel__sub">幂等写入结果</p>
+                <h3>ERP 入账状态</h3>
+                <p className="panel__sub">区分「提交中 / 待核对 / 已确认」，不以 HTTP 200 当入账成功</p>
               </div>
             </div>
-            {!detail.erp_transaction ? (
-              <EmptyState compact title="暂无 ERP 事务" description="审批通过或自动提交后生成。" />
-            ) : (
-              <div className="kv-stack">
-                <div><span>ERP ID</span><code>{detail.erp_transaction.erp_id ?? '—'}</code></div>
-                <div><span>状态</span><strong>{detail.erp_transaction.status}</strong></div>
-                <div><span>幂等键</span><code>{truncateMiddle(detail.erp_transaction.idempotency_key, 10, 8)}</code></div>
+            <div className="kv-stack">
+              <div>
+                <span>入账口径</span>
+                <strong>
+                  {executionStatusLabel(
+                    detail.status,
+                    detail.erp_transaction?.status,
+                    detail.execution_task?.status,
+                  )}
+                </strong>
+              </div>
+              {detail.erp_transaction ? (
+                <>
+                  <div><span>ERP ID</span><code>{detail.erp_transaction.erp_id ?? '—'}</code></div>
+                  <div><span>事务状态</span><strong>{detail.erp_transaction.status}</strong></div>
+                  <div><span>幂等键</span><code>{truncateMiddle(detail.erp_transaction.idempotency_key, 10, 8)}</code></div>
+                </>
+              ) : (
+                <div><span>ERP 事务</span><strong className="muted">尚未提交</strong></div>
+              )}
+              {detail.execution_task && (
+                <>
+                  <div><span>执行待办</span><strong>{detail.execution_task.status}</strong></div>
+                  <div>
+                    <span>重试次数</span>
+                    <strong>{detail.execution_task.attempts} / {detail.execution_task.max_attempts}</strong>
+                  </div>
+                  {detail.execution_task.last_error && (
+                    <div className="kv-stack__full">
+                      <span>最近错误</span>
+                      <p className="text-warn">{detail.execution_task.last_error}</p>
+                    </div>
+                  )}
+                </>
+              )}
+              {detail.erp_transaction?.result_json && (
                 <div className="kv-stack__full">
                   <span>返回结果</span>
                   <pre className="json-block">{formatAny(detail.erp_transaction.result_json)}</pre>
                 </div>
+              )}
+            </div>
+            {['EXECUTING', 'ESCALATED'].includes(detail.status) && (
+              <div className="form__actions">
+                <button
+                  type="button"
+                  className="button button--primary"
+                  onClick={() => void handleReconcile()}
+                  disabled={reconcileLoading}
+                >
+                  {reconcileLoading ? '核对中…' : '按幂等键核对下游状态'}
+                </button>
               </div>
             )}
           </section>

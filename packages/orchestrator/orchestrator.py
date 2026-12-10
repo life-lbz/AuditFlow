@@ -1,4 +1,4 @@
-"""Case Orchestrator：确定性工作流编排（文档 §4.1、§5、ADR-001）。
+﻿"""Case Orchestrator：确定性工作流编排（文档 §4.1、§5、ADR-001）。
 
 核心主张：
 - 正常流程由确定性状态机驱动，不消耗模型调用。
@@ -13,8 +13,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy import select
@@ -24,11 +26,13 @@ from ..agent.runtime import DecisionAgentRuntime, make_tool_context
 from ..agent.schemas import AgentState, DecisionPayload
 from ..core.config import PROJECT_ROOT, get_settings
 from ..core.models import (
+    Approval,
     Case,
     CaseStatus,
     Decision,
     Document,
     Evidence,
+    ExecutionTask,
     ExtractedField,
     Check,
     TraceEvent,
@@ -50,11 +54,11 @@ from ..core.tracing import (
 )
 from ..documents.extractor import load_case_fields
 from ..documents.schema import DOCUMENT_TYPE_LABELS, FIELD_LABELS, REQUIRED_DOCUMENTS
-from ..erp.gateway import ActionGateway
+from ..erp.gateway import ActionGateway, compute_idempotency_key
 from ..gateway.base import DocumentType, ModelGateway
 from ..gateway.factory import get_gateway
 from ..retrieval.hybrid_search import HybridSearcher, SearchHit
-from ..rules.engine import RuleContext, RuleEngine, RuleRunResult
+from ..rules.engine import RuleContext, RuleEngine, RuleRunResult, parse_date
 from ..rules.limits import extract_category_cap, extract_limits
 from ..tools.registry import ToolRegistry
 from ..verifier.model_verifier import TwoLayerVerifier
@@ -153,7 +157,13 @@ class CaseOrchestrator:
             case = await self._reload(case_id)
 
             # 规则 → VALIDATED
-            rule_outcome = await self.rule_engine.run_and_persist(self.session, ctx, trace_id=trace_id)
+            rule_outcome = await self.rule_engine.run_and_persist(
+                self.session,
+                ctx,
+                trace_id=trace_id,
+                case_version=case.content_version,
+                submission_round=case.submission_round,
+            )
             result.rule_failures = rule_outcome.failed_names
             result.risk_level = rule_outcome.risk.level
             result.risk_score = rule_outcome.risk.score
@@ -214,6 +224,11 @@ class CaseOrchestrator:
             )
             result.auto_submit_eligible = auto_allowed
             if auto_allowed and auto_submit:
+                task = await self.build_execution_task(
+                    case,
+                    vendor=str(ctx.fields.get("vendor") or ""),
+                    approval_id=None,
+                )
                 await self._advance(
                     case,
                     CaseEvent.AUTO_SUBMIT_ALLOWED,
@@ -222,7 +237,9 @@ class CaseOrchestrator:
                     context={"auto_submit_allowed": True},
                 )
                 case = await self._reload(case_id)
-                await self._execute_erp(case, decision, result, trace_id, approved_by=None)
+                await self._execute_erp(
+                    case, decision, result, trace_id, approved_by=None, task=task
+                )
                 return result
 
             await self._advance(case, CaseEvent.APPROVAL_REQUIRED, result, trace_id)
@@ -246,21 +263,23 @@ class CaseOrchestrator:
         *,
         approved_by: str,
         auto_submit: bool = True,
+        task_id: str | None = None,
     ) -> OrchestrationResult:
-        """人工批准后：EXECUTING → ERP → COMPLETED/ESCALATED。"""
+        """人工批准后：校验审批版本 → EXECUTING → ERP → COMPLETED/ESCALATED。"""
         result = OrchestrationResult(case_id=case_id, mode=self.mode)
         case = await self.session.get(Case, case_id)
         if case is None:
             result.errors.append(f"案件不存在: {case_id}")
             return result
         trace_id = case.trace_id or f"trace_{case_id}"
+        task = await self._load_task(case_id, task_id=task_id)
 
-        if case.status == CaseStatus.ESCALATED.value:
-            await self._advance(
-                case, CaseEvent.APPROVED, result, trace_id,
-                context={"actor_role": "reviewer"}, actor=approved_by,
-            )
-        elif case.status == CaseStatus.WAITING_APPROVAL.value:
+        if case.status in {CaseStatus.ESCALATED.value, CaseStatus.WAITING_APPROVAL.value}:
+            approval = await self._resolve_approval(case, task)
+            if approval is None:
+                result.errors.append("审批与当前案件版本或材料摘要不匹配，请重新审核后再提交")
+                result.status = case.status
+                return result
             await self._advance(
                 case, CaseEvent.APPROVED, result, trace_id,
                 context={"actor_role": "reviewer"}, actor=approved_by,
@@ -271,21 +290,87 @@ class CaseOrchestrator:
             return result
 
         case = await self._reload(case_id)
-        if auto_submit:
-            decision = await self._latest_decision(case_id)
-            verification = (
-                await self.session.execute(
-                    select(TraceEvent)
-                    .where(TraceEvent.case_id == case_id, TraceEvent.event_type == EVENT_VERIFIER_FINISHED)
-                    .order_by(TraceEvent.created_at.desc(), TraceEvent.id.desc())
-                    .limit(1)
-                )
-            ).scalars().first()
-            if verification and verification.payload_json:
-                result.verifier_status = verification.payload_json.get("status", "")
-            await self._execute_erp(case, decision, result, trace_id, approved_by=approved_by)
-        else:
+        if not auto_submit:
             result.status = case.status
+            await self.session.commit()
+            return result
+
+        if task is None:
+            fields = await load_case_fields(self.session, case.id)
+            approval = await self._resolve_approval(case, None)
+            task = await self.build_execution_task(
+                case,
+                vendor=str(fields.values.get("vendor") or ""),
+                approval_id=approval.id if approval else None,
+            )
+        decision = await self._latest_decision(case_id)
+        verification = (
+            await self.session.execute(
+                select(TraceEvent)
+                .where(TraceEvent.case_id == case_id, TraceEvent.event_type == EVENT_VERIFIER_FINISHED)
+                .order_by(TraceEvent.created_at.desc(), TraceEvent.id.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+        if verification and verification.payload_json:
+            result.verifier_status = verification.payload_json.get("status", "")
+        await self._execute_erp(
+            case, decision, result, trace_id, approved_by=approved_by, task=task
+        )
+        await self.session.commit()
+        return result
+
+    # ------------------------------------------------------------------
+    # 入账核对与恢复
+    # ------------------------------------------------------------------
+    async def reconcile_execution(self, case_id: str, *, actor: str = "orchestrator") -> OrchestrationResult:
+        """按原幂等键核对下游状态；必要时有上限地重试，超过上限转人工。
+
+        只查询/复用既有幂等键，不因核对失败而更换键重新提交。
+        """
+        result = OrchestrationResult(case_id=case_id, mode=self.mode)
+        case = await self.session.get(Case, case_id)
+        if case is None:
+            result.errors.append(f"案件不存在: {case_id}")
+            return result
+        trace_id = case.trace_id or f"trace_{case_id}"
+        task = await self._load_task(case_id)
+        if task is None:
+            result.errors.append("没有可核对的入账执行记录")
+            result.status = case.status
+            return result
+        result.status = case.status
+        result.erp = task.result_json
+
+        if task.status == "confirmed":
+            if case.status == CaseStatus.ESCALATED.value:
+                await self._advance(
+                    case, CaseEvent.ERP_CONFIRMED, result, trace_id,
+                    context={"actor_role": "reviewer"}, actor=actor,
+                )
+                result.status = CaseStatus.COMPLETED.value
+            await self.session.commit()
+            return result
+
+        if task.attempts >= task.max_attempts and task.status in {"unknown", "pending", "submitted"}:
+            task.status = "manual"
+            task.last_error = task.last_error or "核对次数已达上限，转人工处理"
+            if case.status == CaseStatus.EXECUTING.value:
+                await self._advance(
+                    case, CaseEvent.ERP_UNKNOWN, result, trace_id,
+                    context={"reason": task.last_error},
+                )
+                result.status = CaseStatus.ESCALATED.value
+            await self.session.commit()
+            result.errors.append(task.last_error)
+            return result
+
+        gateway = ActionGateway(self.session)
+        outcome = await gateway.reconcile(
+            case, task, trace_id=trace_id,
+            approved_by=await self._approval_owner(task),
+        )
+        await self._apply_execution_outcome(case, task, outcome, result, trace_id)
         await self.session.commit()
         return result
 
@@ -349,12 +434,15 @@ class CaseOrchestrator:
         for d in docs:
             document_ids.setdefault(d.type, d.id)
 
-        # 1) 制度检索（多角度查询聚合，提升召回）
+        # 1) 制度检索（多角度查询聚合，提升召回；按业务日期与报销类型筛选适用条款）
+        business_date = parse_date(cf.values.get("date") or cf.values.get("transaction_time"))
         queries = self._policy_queries(case)
         all_hits: list[SearchHit] = []
         seen: set[str] = set()
         for q in queries:
-            sr = await self.searcher.search(session, q, top_k=5, category=case.category)
+            sr = await self.searcher.search(
+                session, q, top_k=5, category=case.category, business_date=business_date
+            )
             for hit in sr.hits:
                 if hit.chunk_id in seen:
                     continue
@@ -446,7 +534,7 @@ class CaseOrchestrator:
                         bbox=meta.bbox if meta else None,
                         quote=quote,
                         score=cf.confidences.get(name, 0.0),
-                        document_version="v1",
+                        document_version=f"v{doc.round_no}" if doc else "v1",
                     )
                 )
                 evidence_by_field.setdefault(name, ev_id)
@@ -740,6 +828,8 @@ class CaseOrchestrator:
                 risk_level=decision.risk_level,
                 reason=decision.summary,
                 evidence_ids=decision.evidence_ids,
+                case_version=case.content_version,
+                submission_round=case.submission_round,
             )
         )
         case.risk_level = decision.risk_level
@@ -814,6 +904,7 @@ class CaseOrchestrator:
         trace_id: str,
         *,
         approved_by: str | None,
+        task: ExecutionTask | None = None,
     ) -> None:
         gateway = ActionGateway(self.session)
         fields = await load_case_fields(self.session, case.id)
@@ -835,13 +926,24 @@ class CaseOrchestrator:
                 "请提供一张金额明确且与申请金额一致的发票"
                 if not matches else "缺少已通过校验的审核结论"
             )
+            if task is not None:
+                task.status = "manual"
+                task.attempts += 1
+                task.last_error = message
             result.errors.append(message)
             result.erp = {"status": "blocked", "message": message}
             await self._advance(case, CaseEvent.ERP_UNKNOWN, result, trace_id, context={"reason": message})
             result.status = (await self._reload(case.id)).status
             return
+
         vendor = str(fields.values.get("vendor") or "")
-        payload = gateway.build_payload(case, vendor=vendor, description=case.description or "")
+        if task is None:
+            task = await self.build_execution_task(case, vendor=vendor, approval_id=None)
+        payload = task.payload_json or gateway.build_payload(
+            case, vendor=vendor, description=case.description or ""
+        )
+        task.status = "running"
+        task.attempts += 1
 
         outcome = await gateway.submit(
             case,
@@ -850,10 +952,25 @@ class CaseOrchestrator:
             verifier_passed=result.verifier_status == "passed",
             trace_id=trace_id,
         )
+        await self._apply_execution_outcome(case, task, outcome, result, trace_id)
+
+    async def _apply_execution_outcome(
+        self,
+        case: Case,
+        task: ExecutionTask,
+        outcome,
+        result: OrchestrationResult,
+        trace_id: str,
+    ) -> None:
+        """把 Action Gateway 结果同步到执行待办与案件状态。"""
         result.erp = outcome.as_dict()
+        task.result_json = outcome.as_dict()
+        task.last_error = None if outcome.status in {"confirmed", "duplicate_prevented"} else outcome.message
 
         if outcome.status in {"confirmed", "duplicate_prevented"}:
-            await self._advance(case, CaseEvent.ERP_CONFIRMED, result, trace_id)
+            task.status = "confirmed"
+            if case.status in {CaseStatus.EXECUTING.value, CaseStatus.ESCALATED.value}:
+                await self._advance(case, CaseEvent.ERP_CONFIRMED, result, trace_id)
             result.status = CaseStatus.COMPLETED.value
             await emit_trace(
                 self.session,
@@ -863,29 +980,119 @@ class CaseOrchestrator:
                 actor="orchestrator",
                 payload={"erp": outcome.as_dict(), "decision": result.decision},
             )
-        elif outcome.status in {"unknown", "submitted"}:
-            await self._advance(case, CaseEvent.ERP_UNKNOWN, result, trace_id)
-            result.status = CaseStatus.ESCALATED.value
+        elif outcome.status in {"unknown", "submitted", "blocked_unknown"}:
+            task.status = "submitted" if outcome.status == "submitted" else "unknown"
+            if case.status == CaseStatus.EXECUTING.value:
+                await self._advance(case, CaseEvent.ERP_UNKNOWN, result, trace_id)
+            result.status = (await self._reload(case.id)).status
+            if outcome.status == "blocked_unknown":
+                result.errors.append(outcome.message)
         else:
-            # ERP 明确失败：单据未能落地，走补偿
-            await self._advance(
-                case, CaseEvent.COMPENSATED, result, trace_id, context={"erp": outcome.as_dict()}
-            )
+            task.status = "failed"
+            if case.status == CaseStatus.EXECUTING.value:
+                await self._advance(
+                    case, CaseEvent.COMPENSATED, result, trace_id, context={"erp": outcome.as_dict()}
+                )
             result.status = (await self._reload(case.id)).status
             result.errors.append(outcome.message)
+
+    # ------------------------------------------------------------------
+    # 版本、审批与执行待办辅助
+    # ------------------------------------------------------------------
+    async def build_execution_task(
+        self,
+        case: Case,
+        *,
+        vendor: str,
+        approval_id: str | None,
+    ) -> ExecutionTask:
+        gateway = ActionGateway(self.session)
+        payload = gateway.build_payload(case, vendor=vendor, description=case.description or "")
+        task = ExecutionTask(
+            id=new_id("task"),
+            case_id=case.id,
+            approval_id=approval_id,
+            idempotency_key=compute_idempotency_key(case.id, "submit_expense", payload),
+            payload_json=payload,
+            status="pending",
+            case_version=case.content_version,
+        )
+        self.session.add(task)
+        await self.session.flush()
+        return task
+
+    async def _load_task(self, case_id: str, *, task_id: str | None = None) -> ExecutionTask | None:
+        if task_id:
+            return await self.session.get(ExecutionTask, task_id)
+        return (
+            await self.session.execute(
+                select(ExecutionTask)
+                .where(ExecutionTask.case_id == case_id)
+                .order_by(ExecutionTask.created_at.desc(), ExecutionTask.id.desc())
+            )
+        ).scalars().first()
+
+    async def _material_digest(self, case_id: str) -> str:
+        hashes = (
+            await self.session.execute(
+                select(Document.sha256).where(Document.case_id == case_id).order_by(Document.sha256)
+            )
+        ).scalars().all()
+        return hashlib.sha256("|".join(hashes).encode("utf-8")).hexdigest()
+
+    async def _resolve_approval(
+        self, case: Case, task: ExecutionTask | None
+    ) -> Approval | None:
+        """找到与当前案件版本和材料摘要匹配的有效审批。"""
+        if task is not None and task.approval_id:
+            approval = await self.session.get(Approval, task.approval_id)
+            if (
+                approval is not None
+                and approval.effective
+                and approval.case_version == case.content_version
+            ):
+                return approval
+        digest = await self._material_digest(case.id)
+        rows = (
+            await self.session.execute(
+                select(Approval)
+                .where(
+                    Approval.case_id == case.id,
+                    Approval.action == "approve",
+                    Approval.effective == 1,
+                    Approval.case_version == case.content_version,
+                )
+                .order_by(Approval.created_at.desc())
+            )
+        ).scalars().all()
+        for approval in rows:
+            if not approval.material_digest or approval.material_digest == digest:
+                return approval
+        return None
+
+    async def _approval_owner(self, task: ExecutionTask) -> str | None:
+        if not task.approval_id:
+            return None
+        approval = await self.session.get(Approval, task.approval_id)
+        return approval.reviewer_id if approval else None
 
     async def _latest_decision(self, case_id: str) -> DecisionPayload | None:
         row = (
             await self.session.execute(
                 select(Decision)
-                .where(Decision.case_id == case_id)
+                .where(Decision.case_id == case_id, Decision.superseded == 0)
                 .order_by(Decision.created_at.desc())
             )
         ).scalars().first()
         if row is None:
             return None
         row_checks = (
-            await self.session.execute(select(Check).where(Check.case_id == case_id))
+            await self.session.execute(
+                select(Check).where(
+                    Check.case_id == case_id,
+                    Check.submission_round == row.submission_round,
+                )
+            )
         ).scalars().all()
         return DecisionPayload(
             decision=row.decision,  # type: ignore[arg-type]
@@ -934,4 +1141,4 @@ def _coerce(raw: Any) -> Any:
     except ValueError:
         pass
     return text
-from decimal import Decimal, InvalidOperation
+

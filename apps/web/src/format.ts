@@ -62,6 +62,30 @@ export const SEVERITY_LABELS: Record<string, string> = {
   critical: '严重',
 };
 
+export const REASON_CODE_LABELS: Record<string, string> = {
+  field_error: '字段抽取错误',
+  rule_issue: '规则判断问题',
+  retrieval_error: '制度检索错误',
+  conclusion_error: '审核结论错误',
+  other: '其他原因',
+};
+
+/** 把「案件状态 + ERP 事务 + 执行待办」翻译成入账口径，避免把 HTTP 成功当入账完成。 */
+export function executionStatusLabel(
+  caseStatus: string,
+  erpStatus?: string | null,
+  taskStatus?: string | null,
+): string {
+  const status = taskStatus || erpStatus || '';
+  if (caseStatus === 'COMPLETED' && (status === 'confirmed' || !status)) return '入账已确认';
+  if (status === 'confirmed') return '入账已确认';
+  if (caseStatus === 'EXECUTING' || status === 'running' || status === 'pending') return '提交中';
+  if (status === 'unknown' || status === 'submitted' || caseStatus === 'ESCALATED') return '状态待核对';
+  if (status === 'failed' || status === 'manual') return '写入失败／待人工';
+  if (caseStatus === 'ROLLED_BACK') return '已回滚';
+  return '未提交';
+}
+
 export const RULE_LABELS: Record<string, string> = {
   invoice_required_fields: '发票必填字段',
   amount_matches_receipt: '发票与收据金额一致',

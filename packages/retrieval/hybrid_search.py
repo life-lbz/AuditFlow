@@ -76,17 +76,22 @@ class HybridSearcher:
         *,
         top_k: int | None = None,
         category: str = "",
+        business_date: Any = None,
     ) -> SearchResult:
         settings = get_settings()
         top_k = top_k or settings.retrieval_rerank_k
 
-        chunks = await load_active_chunks(session)
+        # 先按业务日期、报销类型加载适用条款，再做召回与重排
+        chunks = await load_active_chunks(session, today=business_date, category=category or None)
         if not chunks:
             return SearchResult(debug={"reason": "no_policy_chunks", "query": query})
 
-        # 类型过滤：制度切片中提到该报销类型或为通用制度时保留
+        # 兼容历史数据（未写入 category 列）：按内容关键词过滤，通用制度始终保留
         if category:
-            filtered = [c for c in chunks if self._matches_category(c["content"], category)]
+            filtered = [
+                c for c in chunks
+                if c.get("category") in ("", "general") or self._matches_category(c["content"], category)
+            ]
             chunks = filtered or chunks
 
         # 1) 关键词召回

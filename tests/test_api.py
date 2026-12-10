@@ -243,6 +243,92 @@ async def test_policy_search_endpoint(client):
 
 
 @pytest.mark.asyncio
+async def test_field_revision_invalidates_old_conclusions_and_versions(client):
+    """人工修订关键字段：内容版本递增、旧决策失效、旧审批不可复用。"""
+    spec = find_case_spec("normal", category="travel")
+    created = await client.post(
+        "/cases",
+        json={
+            "employee_id": "u_1001",
+            "category": spec["category"],
+            "amount": float(spec["amount"]),
+            "description": spec["description"],
+        },
+        headers=EMPLOYEE_HEADERS,
+    )
+    case_id = created.json()["id"]
+    for doc in spec["documents"]:
+        content = (FIXTURES_DIR / spec["case_id"] / doc["filename"]).read_bytes()
+        await client.post(
+            f"/cases/{case_id}/documents",
+            files={"file": (doc["filename"], content, "text/plain")},
+            data={"declared_type": doc["type"]},
+            headers=EMPLOYEE_HEADERS,
+        )
+    first_run = await client.post(f"/cases/{case_id}/run", json={}, headers=EMPLOYEE_HEADERS)
+    assert first_run.status_code == 200
+    assert first_run.json()["status"] == "WAITING_APPROVAL"
+
+    detail = (await client.get(f"/cases/{case_id}", headers=EMPLOYEE_HEADERS)).json()
+    old_state_version = detail["state_version"]
+    old_content_version = detail["content_version"]
+    amount_field = detail["extracted_fields"]["amount"]
+    assert amount_field["field_id"]
+
+    revised = await client.patch(
+        f"/cases/{case_id}/documents/{amount_field['document_id']}/fields/{amount_field['field_id']}",
+        json={"value": "560.00", "reason_code": "field_error", "comment": "按月报销制度核对"},
+        headers=REVIEWER_HEADERS,
+    )
+    assert revised.status_code == 200, revised.text
+    revised_body = revised.json()
+    assert revised_body["content_version"] == old_content_version + 1
+    assert revised_body["case_status"] == "EXTRACTED"
+
+    after = (await client.get(f"/cases/{case_id}", headers=EMPLOYEE_HEADERS)).json()
+    assert after["decision"] is None
+    assert after["checks"] == []
+    assert after["extracted_fields"]["amount"]["source"] == "manual"
+    assert len(after["field_revisions"]) == 1
+
+    # 重新运行后，旧页面版本提交审批必须被拒绝
+    second_run = await client.post(f"/cases/{case_id}/run", json={}, headers=EMPLOYEE_HEADERS)
+    assert second_run.status_code == 200
+    stale = await client.post(
+        f"/cases/{case_id}/approvals",
+        json={"action": "approve", "expected_version": old_state_version},
+        headers=REVIEWER_HEADERS,
+    )
+    assert stale.status_code == 409
+
+    current = (await client.get(f"/cases/{case_id}", headers=EMPLOYEE_HEADERS)).json()
+    approved = await client.post(
+        f"/cases/{case_id}/approvals",
+        json={
+            "action": "approve",
+            "comment": "已核对修订后的金额",
+            "expected_version": current["state_version"],
+        },
+        headers=REVIEWER_HEADERS,
+    )
+    assert approved.status_code == 201, approved.text
+    approved_body = approved.json()
+    assert approved_body["execution_task_id"]
+
+    final = (await client.get(f"/cases/{case_id}", headers=REVIEWER_HEADERS)).json()
+    assert final["approvals"][0]["case_version"] == current["content_version"]
+    assert final["approvals"][0]["material_digest"]
+    assert final["execution_task"] is not None
+
+    duplicated = await client.post(
+        f"/cases/{case_id}/approvals",
+        json={"action": "approve", "comment": "重复点击"},
+        headers=REVIEWER_HEADERS,
+    )
+    assert duplicated.status_code == 409
+
+
+@pytest.mark.asyncio
 async def test_pending_list_for_reviewer(client):
     resp = await client.get("/approvals/pending", headers=REVIEWER_HEADERS)
     assert resp.status_code == 200

@@ -62,6 +62,8 @@ export interface CaseOut {
   status: string;
   risk_level: string | null;
   state_version: number;
+  content_version: number;
+  submission_round: number;
   trace_id: string | null;
   created_at: string;
   updated_at: string;
@@ -75,9 +77,14 @@ export interface DocumentPage {
 }
 
 export interface DocumentField {
+  id: string;
   field_name: string;
   field_label: string;
   value: string;
+  raw_text?: string;
+  normalized_value?: string;
+  source?: string;
+  revision?: number;
   confidence: number;
   page_no: number | null;
   bbox: unknown;
@@ -90,13 +97,18 @@ export interface CaseDocument {
   storage_key: string;
   sha256: string;
   page_count: number;
+  round_no?: number;
   created_at: string;
   pages: DocumentPage[];
   fields: DocumentField[];
 }
 
 export interface ExtractedField {
+  field_id?: string;
   value: string;
+  normalized_value?: string;
+  source?: string;
+  revision?: number;
   confidence: number;
   label: string;
   document_id: string;
@@ -145,6 +157,11 @@ export interface ApprovalOut {
   reviewer_id: string;
   action: string;
   comment: string;
+  case_version?: number;
+  submission_round?: number;
+  material_digest?: string;
+  reason_code?: string | null;
+  effective?: number;
   created_at: string;
 }
 
@@ -156,6 +173,29 @@ export interface ErpTransaction {
   result_json: Record<string, unknown> | null;
 }
 
+export interface ExecutionTask {
+  id: string;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  idempotency_key: string;
+  case_version: number;
+  last_error: string | null;
+  result_json: Record<string, unknown> | null;
+}
+
+export interface FieldRevision {
+  id: string;
+  field_name: string;
+  old_value: string;
+  new_value: string;
+  reason_code: string;
+  comment: string;
+  operator: string;
+  case_version: number;
+  created_at: string;
+}
+
 export interface CaseDetail extends CaseOut {
   documents: CaseDocument[];
   extracted_fields: Record<string, ExtractedField>;
@@ -165,6 +205,8 @@ export interface CaseDetail extends CaseOut {
   decision: DecisionOut | null;
   approvals: ApprovalOut[];
   erp_transaction: ErpTransaction | null;
+  execution_task: ExecutionTask | null;
+  field_revisions: FieldRevision[];
   trace_url: string;
   allowed_events: string[];
   missing_documents: string[];
@@ -267,7 +309,30 @@ export interface ApprovalResult {
   status: string;
   detail: string;
   erp?: Record<string, unknown> | null;
+  execution_task_id?: string | null;
   errors?: string[];
+}
+
+export interface FieldReviseResult {
+  case_id: string;
+  document_id: string;
+  field_id: string;
+  field_name: string;
+  old_value: string;
+  new_value: string;
+  normalized_value: string;
+  reason_code: string;
+  content_version: number;
+  case_status: string;
+  detail: string;
+}
+
+export interface ReconcileResult {
+  case_id: string;
+  status: string;
+  erp: Record<string, unknown> | null;
+  errors: string[];
+  transitions: string[];
 }
 
 export interface PolicySummary {

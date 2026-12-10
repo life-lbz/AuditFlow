@@ -15,6 +15,8 @@ from packages.core.models import (
     Document,
     ErpTransaction,
     Evidence,
+    ExecutionTask,
+    FieldRevision,
 )
 from packages.core.state_machine import TERMINAL_STATES, allowed_events
 from packages.documents.schema import DOCUMENT_TYPE_LABELS, FIELD_LABELS, REQUIRED_DOCUMENTS
@@ -45,17 +47,28 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
 
     checks = (
         await session.execute(
-            select(Check).where(Check.case_id == case.id).order_by(Check.created_at)
+            select(Check)
+            .where(Check.case_id == case.id, Check.submission_round == case.submission_round)
+            .order_by(Check.created_at)
         )
     ).scalars().all()
 
-    decision = (
+    latest_decision = (
         await session.execute(
             select(Decision)
             .where(Decision.case_id == case.id)
             .order_by(Decision.created_at.desc())
         )
     ).scalars().first()
+    if latest_decision is not None and latest_decision.superseded:
+        # 内容已变更：旧结论整体失效，不再展示旧规则结果
+        decision = None
+        checks = []
+    else:
+        decision = latest_decision
+        # 同一轮次可能因字段修订重跑多次，只展示与最新决策同一内容版本的规则结果
+        if decision is not None:
+            checks = [c for c in checks if c.case_version == decision.case_version]
 
     approvals = (
         await session.execute(
@@ -73,6 +86,22 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
         )
     ).scalars().first()
 
+    execution_task = (
+        await session.execute(
+            select(ExecutionTask)
+            .where(ExecutionTask.case_id == case.id)
+            .order_by(ExecutionTask.created_at.desc())
+        )
+    ).scalars().first()
+
+    revisions = (
+        await session.execute(
+            select(FieldRevision)
+            .where(FieldRevision.case_id == case.id)
+            .order_by(FieldRevision.created_at)
+        )
+    ).scalars().all()
+
     document_items: list[dict[str, Any]] = []
     extracted: dict[str, Any] = {}
     for doc in docs:
@@ -84,6 +113,7 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
                 "storage_key": doc.storage_key,
                 "sha256": doc.sha256,
                 "page_count": doc.page_count,
+                "round_no": doc.round_no,
                 "created_at": doc.created_at.isoformat() if doc.created_at else None,
                 "pages": [
                     {
@@ -98,9 +128,14 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
                 ],
                 "fields": [
                     {
+                        "id": f.id,
                         "field_name": f.field_name,
                         "field_label": FIELD_LABELS.get(f.field_name, f.field_name),
                         "value": f.value,
+                        "raw_text": f.raw_text,
+                        "normalized_value": f.normalized_value,
+                        "source": f.source,
+                        "revision": f.revision,
                         "confidence": f.confidence,
                         "page_no": f.page_no,
                         "bbox": f.bbox,
@@ -113,7 +148,11 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
             extracted.setdefault(
                 f.field_name,
                 {
+                    "field_id": f.id,
                     "value": f.value,
+                    "normalized_value": f.normalized_value,
+                    "source": f.source,
+                    "revision": f.revision,
                     "confidence": f.confidence,
                     "label": FIELD_LABELS.get(f.field_name, f.field_name),
                     "document_id": doc.id,
@@ -177,6 +216,9 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
                 "risk_level": decision.risk_level,
                 "reason": decision.reason,
                 "evidence_ids": decision.evidence_ids or [],
+                "case_version": decision.case_version,
+                "submission_round": decision.submission_round,
+                "superseded": decision.superseded,
                 "created_at": decision.created_at.isoformat() if decision.created_at else None,
             }
             if decision
@@ -188,6 +230,11 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
                 "reviewer_id": a.reviewer_id,
                 "action": a.action,
                 "comment": a.comment,
+                "case_version": a.case_version,
+                "submission_round": a.submission_round,
+                "material_digest": a.material_digest,
+                "reason_code": a.reason_code,
+                "effective": a.effective,
                 "created_at": a.created_at.isoformat() if a.created_at else None,
             }
             for a in approvals
@@ -203,6 +250,34 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
             if erp_txn
             else None
         ),
+        "execution_task": (
+            {
+                "id": execution_task.id,
+                "status": execution_task.status,
+                "attempts": execution_task.attempts,
+                "max_attempts": execution_task.max_attempts,
+                "idempotency_key": execution_task.idempotency_key,
+                "case_version": execution_task.case_version,
+                "last_error": execution_task.last_error,
+                "result_json": execution_task.result_json,
+            }
+            if execution_task
+            else None
+        ),
+        "field_revisions": [
+            {
+                "id": r.id,
+                "field_name": r.field_name,
+                "old_value": r.old_value,
+                "new_value": r.new_value,
+                "reason_code": r.reason_code,
+                "comment": r.comment,
+                "operator": r.operator,
+                "case_version": r.case_version,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in revisions
+        ],
         "trace_url": f"/cases/{case.id}/trace",
         "allowed_events": [e.value for e in allowed_events(case.status)],
         "missing_documents": missing_documents,

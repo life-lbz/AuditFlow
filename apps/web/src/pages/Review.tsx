@@ -14,6 +14,7 @@ import {
   formatCurrency,
   formatDateTime,
   formatPercent,
+  REASON_CODE_LABELS,
   ruleLabel,
 } from '../format';
 import { useRole } from '../role';
@@ -43,6 +44,7 @@ export function Review() {
 
   const [action, setAction] = useState('approve');
   const [comment, setComment] = useState('');
+  const [reasonCode, setReasonCode] = useState('conclusion_error');
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState('');
   const [result, setResult] = useState<ApprovalResult | null>(null);
@@ -111,7 +113,10 @@ export function Review() {
     setActionError('');
     setResult(null);
     try {
-      const response = await api.submitApproval(selectedId, action, comment.trim());
+      const response = await api.submitApproval(selectedId, action, comment.trim(), {
+        expectedVersion: detail?.state_version,
+        reasonCode: action === 'approve' ? undefined : reasonCode,
+      });
       setResult(response);
       const remaining = response.status === 'ESCALATED' || response.status === 'WAITING_APPROVAL'
         ? pending.map((item) => item.id === selectedId ? { ...item, status: response.status } : item)
@@ -126,6 +131,7 @@ export function Review() {
       }
       setComment('');
       setAction('approve');
+      setReasonCode('conclusion_error');
     } catch (err: unknown) {
       setActionError(errorMessage(err));
     } finally {
@@ -258,6 +264,7 @@ export function Review() {
                   <div className="review-facts">
                     <div><span>创建时间</span><strong>{formatDateTime(detail.created_at)}</strong></div>
                     <div><span>状态版本</span><strong>v{detail.state_version}</strong></div>
+                    <div><span>材料版本</span><strong>v{detail.content_version} · 第 {detail.submission_round} 轮</strong></div>
                     <div><span>材料</span><strong>{detail.documents.length} 份</strong></div>
                     <div><span>证据</span><strong>{detail.evidence.length} 条</strong></div>
                     <div><span>制度条款</span><strong>{detail.policy_evidence.length} 条</strong></div>
@@ -413,6 +420,17 @@ export function Review() {
                       }
                     />
                   </label>
+
+                  {action !== 'approve' && (
+                    <label className="field">
+                      <span>改判原因分类</span>
+                      <select value={reasonCode} onChange={(event) => setReasonCode(event.target.value)}>
+                        {Object.entries(REASON_CODE_LABELS).map(([code, label]) => (
+                          <option key={code} value={code}>{label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
 
                   <div className="form__actions">
                     <button

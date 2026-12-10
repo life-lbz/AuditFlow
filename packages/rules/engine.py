@@ -306,6 +306,8 @@ class RuleEngine:
         ctx: RuleContext,
         *,
         trace_id: str | None = None,
+        case_version: int = 1,
+        submission_round: int = 1,
     ) -> RuleRunResult:
         """执行规则并把每条结果写入 checks 表与 Trace（文档 §9.3）。"""
         outcome = await self.run(ctx)
@@ -316,6 +318,8 @@ class RuleEngine:
                     case_id=ctx.case_id,
                     rule_name=r.rule_name,
                     rule_version=r.rule_version,
+                    case_version=case_version,
+                    submission_round=submission_round,
                     status=r.status.value,
                     severity=r.severity.value,
                     input_json=r.input_json or {},

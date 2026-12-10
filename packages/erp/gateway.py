@@ -124,6 +124,21 @@ class ActionGateway:
                 idempotency_key=idem,
             )
 
+        # 未核清的旧提交：禁止更换幂等键重复入账，必须先核对下游状态
+        unresolved = await self._find_unresolved_case_txn(case.id)
+        if unresolved is not None and unresolved.idempotency_key != idem:
+            await self._trace(
+                case.id, trace_id, "blocked_unknown", unresolved, payload,
+                error_code="unresolved_previous_submit",
+            )
+            return GatewayOutcome(
+                status="blocked_unknown",
+                erp_id=unresolved.erp_id,
+                transaction_id=unresolved.id,
+                idempotency_key=idem,
+                message="存在尚未核清的旧提交，请先核对下游状态，禁止更换幂等键重新提交",
+            )
+
         # 幂等：已存在的事务直接返回结果，不重复提交
         existing = await self._find_transaction(idem)
         if existing is not None:
@@ -236,6 +251,27 @@ class ActionGateway:
         return await self.client.get_history(erp_id)
 
     # ------------------------------------------------------------------
+    async def reconcile(
+        self,
+        case: Case,
+        task: Any,
+        *,
+        trace_id: str | None = None,
+        approved_by: str | None = None,
+    ) -> GatewayOutcome:
+        """按原幂等键核对下游状态；不存在时用同一键补建，绝不更换键。"""
+        existing = await self._find_transaction(task.idempotency_key)
+        if existing is not None and existing.erp_id:
+            return await self._verify_existing(case, existing, task.payload_json, trace_id)
+        return await self.submit(
+            case,
+            task.payload_json,
+            approved_by=approved_by,
+            verifier_passed=True,
+            trace_id=trace_id,
+        )
+
+    # ------------------------------------------------------------------
     async def _verify_existing(
         self,
         case: Case,
@@ -335,6 +371,17 @@ class ActionGateway:
     async def _find_transaction(self, idem: str) -> ErpTransaction | None:
         result = await self.session.execute(
             select(ErpTransaction).where(ErpTransaction.idempotency_key == idem)
+        )
+        return result.scalars().first()
+
+    async def _find_unresolved_case_txn(self, case_id: str) -> ErpTransaction | None:
+        result = await self.session.execute(
+            select(ErpTransaction)
+            .where(
+                ErpTransaction.case_id == case_id,
+                ErpTransaction.status.in_(["pending", "submitted", "unknown"]),
+            )
+            .order_by(ErpTransaction.created_at.desc())
         )
         return result.scalars().first()
 

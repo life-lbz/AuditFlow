@@ -20,6 +20,7 @@ from ..gateway.base import (
     ExtractionResult,
     ModelGateway,
 )
+from ..core.money import normalize_amount
 from ..core.models import Document, ExtractedField, ExtractedField as _EF  # noqa: F401
 from ..core.tracing import EVENT_DOCUMENT_EXTRACTED, emit_trace, new_id
 from .schema import REQUIRED_FIELDS
@@ -68,15 +69,19 @@ async def extract_document(
 
     if persist:
         for name, ef in result.fields.items():
+            raw = _stringify(ef.value)
             session.add(
                 ExtractedField(
                     id=new_id("fld"),
                     document_id=document.id,
                     field_name=name,
-                    value=_stringify(ef.value),
+                    value=raw,
                     confidence=float(ef.confidence),
                     page_no=ef.page_no,
                     bbox=ef.bbox,
+                    raw_text=raw,
+                    normalized_value=normalize_field_value(name, ef.value),
+                    source="model",
                 )
             )
 
@@ -115,10 +120,11 @@ async def load_case_fields(session: AsyncSession, case_id: str) -> CaseFields:
     for doc in docs:
         per_doc: dict[str, Any] = {}
         for row in doc.extracted_fields:
-            per_doc[row.field_name] = _parse_value(row.value)
+            raw_value = row.normalized_value or row.value
+            per_doc[row.field_name] = _parse_value(raw_value)
             cf.confidences.setdefault(row.field_name, row.confidence)
             if row.field_name not in cf.values:
-                cf.values[row.field_name] = _parse_value(row.value)
+                cf.values[row.field_name] = _parse_value(raw_value)
         cf.by_document[doc.id] = per_doc
         if per_doc and min(
             (r.confidence for r in doc.extracted_fields), default=1.0
@@ -140,6 +146,18 @@ def _stringify(value: Any) -> str:
     if isinstance(value, float):
         return f"{value:.2f}"
     return str(value)
+
+
+_AMOUNT_FIELDS = {"amount", "total_amount", "tax_amount"}
+
+
+def normalize_field_value(name: str, value: Any) -> str:
+    """把字段值规范化为可持久化、可比较的字符串（金额按分四舍五入）。"""
+    if name in _AMOUNT_FIELDS:
+        normalized = normalize_amount(value)
+        if normalized is not None:
+            return normalized
+    return _stringify(value)
 
 
 def _parse_value(raw: str) -> Any:

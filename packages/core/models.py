@@ -57,6 +57,10 @@ class Case(Base):
     risk_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # 乐观锁版本号（文档 §5.6：防止两个 Worker 同时推进同一案件）
     state_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # 材料/字段内容版本：上传新材料或人工修订字段后递增，审批必须绑定该版本
+    content_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    # 送审轮次：退回补充材料后重新送审时递增，用于区分每轮结论
+    submission_round: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -77,6 +81,8 @@ class Document(Base):
     storage_key: Mapped[str] = mapped_column(String(256))
     sha256: Mapped[str] = mapped_column(String(64))
     page_count: Mapped[int] = mapped_column(Integer, default=1)
+    # 材料所属送审轮次（退回补件后重新上传即为新轮次）
+    round_no: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     case: Mapped[Case] = relationship(back_populates="documents")
@@ -115,8 +121,33 @@ class ExtractedField(Base):
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
     page_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bbox: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [x1, y1, x2, y2]
+    # 模型原始输出文本与规范化值分开保留，便于人工核对与追溯
+    raw_text: Mapped[str] = mapped_column(Text, default="")
+    normalized_value: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(16), default="model")  # model / manual
+    revision: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     document: Mapped[Document] = relationship(back_populates="extracted_fields")
+
+
+class FieldRevision(Base):
+    """字段人工修订记录（保留修改前后内容、原因与操作者）。"""
+
+    __tablename__ = "field_revisions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    field_id: Mapped[str] = mapped_column(ForeignKey("extracted_fields.id"), index=True)
+    field_name: Mapped[str] = mapped_column(String(64))
+    old_value: Mapped[str] = mapped_column(Text, default="")
+    new_value: Mapped[str] = mapped_column(Text, default="")
+    old_confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    reason_code: Mapped[str] = mapped_column(String(32), default="field_error")
+    comment: Mapped[str] = mapped_column(Text, default="")
+    operator: Mapped[str] = mapped_column(String(64), default="")
+    case_version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Evidence(Base):
@@ -149,6 +180,9 @@ class PolicyChunk(Base):
     embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
     effective_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     expiry_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # 适用范围：报销类型与部门（空表示通用）；业务日期 + 适用范围共同决定条款是否可用
+    category: Mapped[str] = mapped_column(String(32), default="")
+    department: Mapped[str] = mapped_column(String(64), default="")
     page_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
@@ -161,6 +195,8 @@ class Check(Base):
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), index=True)
     rule_name: Mapped[str] = mapped_column(String(64))
     rule_version: Mapped[str] = mapped_column(String(16), default="1.0")
+    case_version: Mapped[int] = mapped_column(Integer, default=1)
+    submission_round: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(16))  # passed / failed / skipped
     severity: Mapped[str | None] = mapped_column(String(16), nullable=True)
     input_json: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -178,6 +214,10 @@ class Decision(Base):
     risk_level: Mapped[str] = mapped_column(String(16), default=RiskLevel.MEDIUM.value)
     reason: Mapped[str] = mapped_column(Text, default="")
     evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
+    # 决策绑定当时的材料版本与送审轮次；新材料/字段修订后旧决策标记为失效
+    case_version: Mapped[int] = mapped_column(Integer, default=1)
+    submission_round: Mapped[int] = mapped_column(Integer, default=1)
+    superseded: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -189,6 +229,13 @@ class Approval(Base):
     reviewer_id: Mapped[str] = mapped_column(String(64))
     action: Mapped[str] = mapped_column(String(32))  # approve / reject / request_info / modify_fields / terminate
     comment: Mapped[str] = mapped_column(Text, default="")
+    # 审批绑定案件版本、送审轮次与材料摘要；执行前校验仍然有效
+    case_version: Mapped[int] = mapped_column(Integer, default=1)
+    submission_round: Mapped[int] = mapped_column(Integer, default=1)
+    material_digest: Mapped[str] = mapped_column(String(80), default="")
+    # 人工改判原因：field_error / rule_issue / retrieval_error / conclusion_error / other
+    reason_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    effective: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -243,6 +290,33 @@ class ErpTransaction(Base):
     status: Mapped[str] = mapped_column(String(32), default="pending")  # pending / submitted / confirmed / failed / compensated
     idempotency_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     payload_hash: Mapped[str] = mapped_column(String(80))
+    result_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ExecutionTask(Base):
+    """入账执行待办（事务发件箱的最小实现）。
+
+    批准与待执行记录在同一事务提交，进程崩溃或 ERP 响应丢失后可按幂等键继续核对，
+    避免「已批准但没有任何执行记录」的悬挂状态。
+    """
+
+    __tablename__ = "execution_tasks"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), index=True)
+    approval_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(80), index=True)
+    payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    # pending / running / confirmed / submitted / unknown / failed / manual
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    case_version: Mapped[int] = mapped_column(Integer, default=1)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

@@ -38,6 +38,7 @@ async def ingest_document(
     declared_type: str | None = None,
     sidecar_text: str | None = None,
     trace_id: str | None = None,
+    round_no: int = 1,
 ) -> IngestResult:
     """接入一份文档并完成抽取。
 
@@ -74,6 +75,7 @@ async def ingest_document(
         storage_key=storage_key,
         sha256=digest,
         page_count=parsed.page_count,
+        round_no=round_no,
     )
     session.add(document)
     await session.flush()
@@ -106,6 +108,7 @@ async def ingest_document(
             "sha256": digest,
             "document_type": doc_type.value,
             "page_count": parsed.page_count,
+            "round_no": round_no,
             "ocr_backend": ocr.backend,
             "ocr_degraded": ocr.degraded,
             "ocr_error": ocr.error,

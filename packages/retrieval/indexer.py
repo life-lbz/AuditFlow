@@ -43,6 +43,7 @@ class PolicyDocument:
     effective_date: str | None = None
     expiry_date: str | None = None
     category: str = ""
+    department: str = ""
     markdown: str = ""
     sections: list[PolicySection] = field(default_factory=list)
 
@@ -124,6 +125,8 @@ async def index_policy(
                 embedding=vector,
                 effective_date=policy.effective_date,
                 expiry_date=policy.expiry_date,
+                category=policy.category,
+                department=policy.department,
                 page_no=section.page_no,
             )
         )
@@ -136,8 +139,15 @@ async def load_active_chunks(
     *,
     today: date | None = None,
     policy_ids: list[str] | None = None,
+    category: str | None = None,
+    department: str | None = None,
 ) -> list[dict[str, Any]]:
-    """加载当前有效的制度切片（文档 §8.2：过期版本不参与默认检索）。"""
+    """加载当前有效且适用于该业务的制度切片。
+
+    - effective_date / expiry_date 按业务日期过滤（默认今天）；
+    - category 精确匹配报销类型，空字符串表示通用制度；
+    - department 同理，空字符串表示适用于所有部门。
+    """
     today = today or date.today()
     stmt = select(PolicyChunk)
     if policy_ids:
@@ -148,7 +158,12 @@ async def load_active_chunks(
     for row in rows:
         if row.expiry_date and _parse_date(row.expiry_date) and _parse_date(row.expiry_date) < today:
             continue
-        if row.effective_date and _parse_date(row.effective_date) and _parse_date(row.effective_date) > today:
+        effective = _parse_date(row.effective_date) if row.effective_date else None
+        if effective and effective > today:
+            continue
+        if category and getattr(row, "category", "") not in ("", "general") and row.category != category:
+            continue
+        if department and getattr(row, "department", "") and row.department != department:
             continue
         active.append(
             {
@@ -161,6 +176,8 @@ async def load_active_chunks(
                 "page_no": row.page_no,
                 "effective_date": row.effective_date,
                 "expiry_date": row.expiry_date,
+                "category": getattr(row, "category", ""),
+                "department": getattr(row, "department", ""),
             }
         )
     return active

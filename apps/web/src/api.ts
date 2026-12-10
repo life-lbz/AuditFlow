@@ -9,8 +9,10 @@ import type {
   EvalRunResponse,
   EvalRunSummary,
   ErpHealth,
+  FieldReviseResult,
   ModelHealth,
   PolicySummary,
+  ReconcileResult,
   ReplayResponse,
   Role,
   RunRequest,
@@ -216,6 +218,20 @@ export const api = {
       method: 'POST',
       body,
     }),
+  reviseField: (
+    caseId: string,
+    documentId: string,
+    fieldId: string,
+    body: { value: string; reason_code: string; comment: string },
+  ) =>
+    request<FieldReviseResult>(
+      `/cases/${encodeURIComponent(caseId)}/documents/${encodeURIComponent(documentId)}/fields/${encodeURIComponent(fieldId)}`,
+      { method: 'PATCH', body },
+    ),
+  reconcileCase: (caseId: string) =>
+    request<ReconcileResult>(`/cases/${encodeURIComponent(caseId)}/reconcile`, {
+      method: 'POST',
+    }),
   getTrace: (caseId: string) =>
     request<TraceEvent[]>(`/cases/${encodeURIComponent(caseId)}/trace`),
   getReplay: (caseId: string) =>
@@ -225,10 +241,20 @@ export const api = {
   pendingApprovals: () => request<CaseOut[]>('/approvals/pending'),
   listApprovals: (caseId: string) =>
     request<ApprovalOut[]>(`/cases/${encodeURIComponent(caseId)}/approvals`),
-  submitApproval: (caseId: string, action: string, comment: string) =>
+  submitApproval: (
+    caseId: string,
+    action: string,
+    comment: string,
+    options: { expectedVersion?: number; reasonCode?: string } = {},
+  ) =>
     request<ApprovalResult>(`/cases/${encodeURIComponent(caseId)}/approvals`, {
       method: 'POST',
-      body: { action, comment },
+      body: {
+        action,
+        comment,
+        expected_version: options.expectedVersion,
+        reason_code: options.reasonCode || undefined,
+      },
     }),
 
   // 制度

@@ -173,6 +173,35 @@ async def test_load_active_chunks_excludes_expired_and_future(session, gateway):
     assert len(all_rows) == 4
 
 
+async def test_load_active_chunks_filters_category_and_department(session, gateway):
+    """制度适用范围：按报销类型/部门过滤，通用制度始终保留。"""
+    for policy_id, category, department in (
+        ("policy_travel", "travel", ""),
+        ("policy_meal", "meal", ""),
+        ("policy_general", "general", ""),
+    ):
+        await index_policy(
+            session,
+            gateway,
+            PolicyDocument(
+                policy_id=policy_id,
+                title=policy_id,
+                version="1.0",
+                effective_date="2026-01-01",
+                category=category,
+                department=department,
+                markdown=f"## 一、适用范围\n\n{policy_id} 的条款内容。\n",
+            ),
+        )
+    await session.commit()
+
+    travel_chunks = await load_active_chunks(session, category="travel")
+    assert {c["policy_id"] for c in travel_chunks} == {"policy_travel", "policy_general"}
+
+    meal_chunks = await load_active_chunks(session, category="meal")
+    assert {c["policy_id"] for c in meal_chunks} == {"policy_meal", "policy_general"}
+
+
 async def test_search_ignores_expired_policy_content(session, gateway):
     """检索层不召回过期制度：库中有切片，但搜索结果为空。"""
     today = date.today()

@@ -26,6 +26,8 @@ class CaseOut(BaseModel):
     status: str
     risk_level: str | None
     state_version: int
+    content_version: int = 1
+    submission_round: int = 1
     trace_id: str | None
     created_at: datetime
     updated_at: datetime
@@ -55,6 +57,13 @@ class TraceEventOut(BaseModel):
 class ApprovalCreate(BaseModel):
     action: str = Field(pattern="^(approve|reject|request_info|modify_fields|terminate)$")
     comment: str = ""
+    # 前端提交时携带的乐观锁版本：与当前不一致说明页面已过期，拒绝旧审批覆盖新版本
+    expected_version: int | None = Field(default=None, ge=0)
+    # 人工改判原因分类：字段错误 / 规则问题 / 检索错误 / 结论错误 / 其他
+    reason_code: str | None = Field(
+        default=None,
+        pattern="^(field_error|rule_issue|retrieval_error|conclusion_error|other)$",
+    )
 
 
 class ApprovalOut(BaseModel):
@@ -63,9 +72,25 @@ class ApprovalOut(BaseModel):
     reviewer_id: str
     action: str
     comment: str
+    case_version: int = 1
+    submission_round: int = 1
+    material_digest: str = ""
+    reason_code: str | None = None
+    effective: int = 1
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class FieldRevise(BaseModel):
+    """关键字段人工修订请求。"""
+
+    value: str = Field(min_length=1, max_length=512)
+    reason_code: str = Field(
+        default="field_error",
+        pattern="^(field_error|rule_issue|retrieval_error|conclusion_error|other)$",
+    )
+    comment: str = ""
 
 
 class RunRequest(BaseModel):
@@ -112,6 +137,8 @@ class CaseDetail(CaseOut):
     decision: dict[str, Any] | None = None
     approvals: list[dict[str, Any]] = []
     erp_transaction: dict[str, Any] | None = None
+    execution_task: dict[str, Any] | None = None
+    field_revisions: list[dict[str, Any]] = []
     trace_url: str = ""
     allowed_events: list[str] = []
     missing_documents: list[str] = []
@@ -129,6 +156,7 @@ __all__ = [
     "CaseDetail",
     "CaseOut",
     "CaseStatus",
+    "FieldRevise",
     "RunRequest",
     "RunResponse",
     "StatusInfo",

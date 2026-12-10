@@ -1,4 +1,4 @@
-"""案件 API（文档 §15：创建、上传、运行、重试、详情、轨迹）。"""
+﻿"""案件 API（文档 §15：创建、上传、运行、重试、详情、轨迹）。"""
 
 from __future__ import annotations
 
@@ -10,19 +10,35 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.config import get_settings
-from packages.core.models import Case, CaseStatus, Document
+from packages.core.models import Approval, Case, CaseStatus, Decision, Document, ExtractedField, FieldRevision
+from packages.core.money import normalize_amount
 from packages.core.permissions import Action
 from packages.core.state_machine import CaseEvent, GuardFailedError, TransitionError, transition
 from packages.core.storage import get_storage
-from packages.core.tracing import EVENT_CASE_CREATED, emit_trace, list_trace
+from packages.core.tracing import (
+    EVENT_CASE_CREATED,
+    EVENT_CONTENT_VERSION_BUMPED,
+    EVENT_FIELD_REVISED,
+    emit_trace,
+    list_trace,
+)
 from packages.documents.parser import DocumentParseError
 from packages.documents.service import ingest_document
 from packages.documents.validation import DocumentValidationError, safe_filename, validate_upload
 from packages.gateway.factory import get_gateway
 from packages.orchestrator.orchestrator import CaseOrchestrator
+from packages.rules.engine import parse_date
 
 from ..deps import get_role, get_user_id, lock_case, require, require_case_owner
-from ..schemas.case import CaseCreate, CaseDetail, CaseOut, RunRequest, RunResponse, TraceEventOut
+from ..schemas.case import (
+    CaseCreate,
+    CaseDetail,
+    CaseOut,
+    FieldRevise,
+    RunRequest,
+    RunResponse,
+    TraceEventOut,
+)
 from ..services.case_service import build_case_detail
 from packages.core.db import get_session
 from packages.core.tracing import new_id
@@ -35,6 +51,23 @@ async def _get_case(session: AsyncSession, case_id: str) -> Case:
     if case is None:
         raise HTTPException(status_code=404, detail=f"案件不存在: {case_id}")
     return case
+
+
+async def _invalidate_case_results(session: AsyncSession, case: Case, *, reason: str) -> None:
+    """内容变化后作废旧决策与旧审批：它们只对旧版本有效。"""
+    from sqlalchemy import update
+
+    await session.execute(
+        update(Decision)
+        .where(Decision.case_id == case.id, Decision.superseded == 0)
+        .values(superseded=1)
+    )
+    await session.execute(
+        update(Approval)
+        .where(Approval.case_id == case.id, Approval.effective == 1)
+        .values(effective=0)
+    )
+    await session.flush()
 
 
 @router.post("/cases", response_model=CaseOut, status_code=201)
@@ -146,6 +179,27 @@ async def upload_document(
         validate_upload(filename, data)
     except DocumentValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # 新材料生成新版本：旧决策与旧审批立即失效，避免旧结论用于新内容
+    if existing > 0 or case.status == CaseStatus.NEEDS_INFO.value:
+        if case.status == CaseStatus.NEEDS_INFO.value:
+            case.submission_round += 1
+        case.content_version += 1
+        await _invalidate_case_results(session, case, reason="new_document")
+        await emit_trace(
+            session,
+            case_id=case_id,
+            trace_id=case.trace_id,
+            event_type=EVENT_CONTENT_VERSION_BUMPED,
+            actor=user_id,
+            payload={
+                "reason": "new_document",
+                "content_version": case.content_version,
+                "submission_round": case.submission_round,
+                "document_count": existing,
+            },
+        )
+
     try:
         result = await ingest_document(
             session,
@@ -155,6 +209,7 @@ async def upload_document(
             data=data,
             declared_type=declared_type,
             trace_id=case.trace_id,
+            round_no=case.submission_round,
         )
     except DocumentParseError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -189,6 +244,126 @@ async def upload_document(
         "errors": result.errors,
         "case_status": case.status,
     }
+
+
+@router.patch("/cases/{case_id}/documents/{document_id}/fields/{field_id}",
+              dependencies=[Depends(get_role), Depends(lock_case, scope="function")])
+async def revise_field(
+    case_id: str,
+    document_id: str,
+    field_id: str,
+    payload: FieldRevise,
+    session: AsyncSession = Depends(get_session),
+    role=Depends(get_role),
+    user_id=Depends(get_user_id),
+) -> dict[str, Any]:
+    """人工修订关键字段：记录前后值与原因，作废旧结论并触发重新审核。"""
+    require(role, Action.MODIFY_FIELDS)
+    case = await _get_case(session, case_id)
+    require_case_owner(role, user_id, case.employee_id)
+    if case.status in {
+        CaseStatus.COMPLETED.value,
+        CaseStatus.REJECTED.value,
+        CaseStatus.ROLLED_BACK.value,
+        CaseStatus.FAILED.value,
+        CaseStatus.EXECUTING.value,
+    }:
+        raise HTTPException(status_code=409, detail=f"当前状态 {case.status} 不允许修改字段")
+
+    document = await session.get(Document, document_id)
+    if document is None or document.case_id != case_id:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    field = await session.get(ExtractedField, field_id)
+    if field is None or field.document_id != document_id:
+        raise HTTPException(status_code=404, detail="字段不存在")
+
+    normalized = _normalize_revised_value(field.field_name, payload.value)
+    old_value = field.value
+    old_confidence = field.confidence
+
+    session.add(
+        FieldRevision(
+            id=new_id("rev"),
+            case_id=case_id,
+            document_id=document_id,
+            field_id=field.id,
+            field_name=field.field_name,
+            old_value=old_value,
+            new_value=payload.value,
+            old_confidence=old_confidence,
+            reason_code=payload.reason_code,
+            comment=payload.comment,
+            operator=user_id,
+            case_version=case.content_version + 1,
+        )
+    )
+    field.value = payload.value
+    field.normalized_value = normalized
+    field.source = "manual"
+    field.confidence = 1.0
+    field.revision = (field.revision or 0) + 1
+    case.content_version += 1
+    await _invalidate_case_results(session, case, reason="field_revision")
+    await emit_trace(
+        session,
+        case_id=case_id,
+        trace_id=case.trace_id,
+        event_type=EVENT_FIELD_REVISED,
+        actor=user_id,
+        payload={
+            "document_id": document_id,
+            "field_id": field.id,
+            "field_name": field.field_name,
+            "old_value": old_value,
+            "new_value": payload.value,
+            "normalized_value": normalized,
+            "reason_code": payload.reason_code,
+            "comment": payload.comment,
+            "content_version": case.content_version,
+        },
+    )
+
+    try:
+        await transition(
+            session,
+            case_id,
+            CaseEvent.FIELDS_REVISED,
+            expected_version=case.state_version,
+            actor=user_id,
+            context={"actor_role": role.value, "reason": payload.reason_code},
+        )
+    except (TransitionError, GuardFailedError):
+        await session.commit()  # 当前状态无需回退时只保存字段修订
+    await session.refresh(case)
+    await session.refresh(field)
+
+    return {
+        "case_id": case_id,
+        "document_id": document_id,
+        "field_id": field.id,
+        "field_name": field.field_name,
+        "old_value": old_value,
+        "new_value": payload.value,
+        "normalized_value": normalized,
+        "reason_code": payload.reason_code,
+        "content_version": case.content_version,
+        "case_status": case.status,
+        "detail": "字段已修订，旧决策与审批已失效，请重新提交审核",
+    }
+
+
+def _normalize_revised_value(field_name: str, raw: str) -> str:
+    if field_name in {"amount", "total_amount", "tax_amount"}:
+        normalized = normalize_amount(raw)
+        if normalized is None:
+            raise HTTPException(status_code=400, detail="金额格式非法，请填写数字金额")
+        return normalized
+    if field_name in {"date", "transaction_time", "approved_at", "trip_start", "trip_end"}:
+        parsed = parse_date(raw)
+        if parsed is None:
+            raise HTTPException(status_code=400, detail="日期格式非法，请使用 YYYY-MM-DD")
+        return parsed.isoformat()
+    return raw.strip()
 
 
 @router.get("/cases/{case_id}/documents/{document_id}/pages/{page_no}/image")
@@ -302,6 +477,20 @@ async def retry_case(
     options = payload or RunRequest()
     if get_settings().is_production and options.mode != "single_agent_verifier":
         raise HTTPException(status_code=403, detail="生产案件必须使用标准审核模式")
+
+    # 已批准但结果未知：先按幂等键核对，避免因进程重启重新走分析流程
+    if case.status == CaseStatus.EXECUTING.value:
+        orchestrator = CaseOrchestrator(session, get_gateway(), actor=user_id)
+        run = await orchestrator.reconcile_execution(case_id, actor=user_id)
+        await session.refresh(case)
+        return RunResponse(
+            case_id=case_id,
+            status=case.status,
+            detail=(run.errors[0] if run.errors else "已按幂等键核对入账状态"),
+            erp=run.erp,
+            transitions=run.transitions,
+            errors=run.errors,
+        )
 
     if case.status in {
         CaseStatus.NEEDS_INFO.value,
@@ -421,3 +610,4 @@ async def replay_case(
         "timeline": timeline,
         "note": "回放基于已持久化的 Trace 与模型/工具录制结果，不触发新的 ERP 副作用",
     }
+

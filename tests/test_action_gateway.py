@@ -100,6 +100,48 @@ async def test_timeout_after_commit_does_not_duplicate(session, erp_ready):
 
 
 @pytest.mark.asyncio
+async def test_unresolved_previous_submit_blocks_new_key(session, erp_ready):
+    """旧提交结果未知时，禁止更换幂等键重新入账。"""
+    case = await _make_case(session, "case_erp_005")
+    session.add(
+        ErpTransaction(
+            id="txn_unresolved",
+            case_id=case.id,
+            erp_id=None,
+            status="unknown",
+            idempotency_key="idem_old_key",
+            payload_hash="deadbeef",
+        )
+    )
+    await session.commit()
+
+    gateway = ActionGateway(session, erp_ready)
+    payload = gateway.build_payload(case, vendor="华住酒店")
+    outcome = await gateway.submit(case, payload, verifier_passed=True)
+
+    assert outcome.status == "blocked_unknown"
+    assert "核对" in outcome.message
+
+
+@pytest.mark.asyncio
+async def test_reconcile_reuses_existing_key(session, erp_ready):
+    """核对复用原幂等键：已确认的单据只读复用，不重复创建。"""
+    from types import SimpleNamespace
+
+    case = await _make_case(session, "case_erp_006")
+    gateway = ActionGateway(session, erp_ready)
+    payload = gateway.build_payload(case, vendor="华住酒店")
+    first = await gateway.submit(case, payload, verifier_passed=True)
+    assert first.status == "confirmed"
+
+    task = SimpleNamespace(idempotency_key=first.idempotency_key, payload_json=payload)
+    reconciled = await gateway.reconcile(case, task)
+
+    assert reconciled.status in {"confirmed", "duplicate_prevented"}
+    assert reconciled.erp_id == first.erp_id
+
+
+@pytest.mark.asyncio
 async def test_duplicate_submit_mode_returns_conflict_with_existing_id(session, erp_ready):
     """duplicate_submit 故障下，ERP 返回 409 + existing_erp_id，应能正确接管。"""
     case = await _make_case(session, "case_erp_004")

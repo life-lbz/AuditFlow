@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -9,9 +10,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.config import get_settings
+from packages.core.config import PROJECT_ROOT, get_settings
 from packages.core.db import get_session
-from packages.core.models import EvalCase, EvalRun
+from packages.core.models import Approval, Case, Decision, Document, EvalCase, EvalRun
+from packages.core.storage import get_storage
 from packages.gateway.factory import get_gateway
 from packages.evals.runner import EvalRunner
 
@@ -136,4 +138,117 @@ async def list_eval_cases(
             }
             for c in rows
         ],
+    }
+
+
+@router.get("/eval/attribution")
+async def human_attribution(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """人工改判原因汇总：按阶段分类统计，辅助定位字段/规则/检索/结论问题。"""
+    rows = (
+        await session.execute(
+            select(Approval.action, Approval.reason_code, Approval.case_version)
+        )
+    ).all()
+    by_reason: dict[str, int] = {}
+    by_action: dict[str, int] = {}
+    unreasoned = 0
+    for action, reason, _version in rows:
+        by_action[action] = by_action.get(action, 0) + 1
+        if reason:
+            by_reason[reason] = by_reason.get(reason, 0) + 1
+        elif action != "approve":
+            unreasoned += 1
+    return {
+        "total_reviews": len(rows),
+        "by_action": by_action,
+        "by_reason_code": by_reason,
+        "unreasoned": unreasoned,
+        "note": "reason_code 由审核员在改判时选择，用于区分字段错误、规则问题、检索错误与结论错误",
+    }
+
+
+@router.post("/eval/regression/{case_id}")
+async def add_regression_case(
+    case_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """把已人工确认的案件加入回归集（固定独立验收集，避免与调优集混用）。"""
+    case = await session.get(Case, case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail=f"案件不存在: {case_id}")
+    docs = (
+        await session.execute(
+            select(Document).where(Document.case_id == case_id).order_by(Document.created_at)
+        )
+    ).scalars().all()
+    if not docs:
+        raise HTTPException(status_code=400, detail="案件没有材料，无法加入回归集")
+
+    fixture_dir = PROJECT_ROOT / "data" / "fixtures" / f"regression_{case_id}"
+    fixture_dir.mkdir(parents=True, exist_ok=True)
+    storage = get_storage()
+    document_specs: list[dict[str, Any]] = []
+    for doc in docs:
+        filename = Path(doc.storage_key).name
+        try:
+            content = await storage.get(doc.storage_key)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=f"读取材料失败: {exc}") from exc
+        (fixture_dir / filename).write_bytes(content)
+        document_specs.append(
+            {"filename": filename, "type": doc.type, "fixture_dir": fixture_dir.name}
+        )
+
+    approval = (
+        await session.execute(
+            select(Approval)
+            .where(Approval.case_id == case_id)
+            .order_by(Approval.created_at.desc())
+        )
+    ).scalars().first()
+    decision = (
+        await session.execute(
+            select(Decision)
+            .where(Decision.case_id == case_id, Decision.superseded == 0)
+            .order_by(Decision.created_at.desc())
+        )
+    ).scalars().first()
+
+    expected_decision = decision.decision if decision else "escalate"
+    if approval is not None:
+        expected_decision = {
+            "approve": "approve",
+            "request_info": "need_info",
+            "reject": "escalate",
+            "terminate": "escalate",
+        }.get(approval.action, expected_decision)
+
+    tags = ["regression", "human_confirmed"]
+    if approval and approval.reason_code:
+        tags.append(f"reason:{approval.reason_code}")
+
+    eval_case = await session.get(EvalCase, f"reg_{case_id}")
+    if eval_case is None:
+        eval_case = EvalCase(id=f"reg_{case_id}", suite="regression", tags=tags)
+        session.add(eval_case)
+    eval_case.input_json = {
+        "employee_id": case.employee_id,
+        "category": case.category,
+        "amount": float(case.amount or 0),
+        "description": case.description or "",
+        "documents": document_specs,
+    }
+    eval_case.expected_json = {
+        "decision": expected_decision,
+        "risk_level": case.risk_level or (decision.risk_level if decision else "medium"),
+    }
+    eval_case.tags = tags
+    await session.commit()
+    return {
+        "case_id": case_id,
+        "eval_case_id": eval_case.id,
+        "suite": "regression",
+        "expected": eval_case.expected_json,
+        "tags": tags,
+        "detail": "已加入独立回归集，可用于下一版本发布前的回归验证",
     }
