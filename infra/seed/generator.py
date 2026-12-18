@@ -1,4 +1,4 @@
-"""合成数据生成器（文档 §19.1、§26.4）。
+"""合成数据生成器。
 
 产出：
 - data/policies/*.md + *.pdf       5 份报销制度
@@ -126,6 +126,9 @@ def render_invoice(
     inject: str = "",
     degrade: bool = False,
 ) -> str:
+    # 报销口径统一为价税合计（含税总额）：票面金额为不含税价，税额单列
+    net_amount = round(amount / 1.06, 2)
+    tax_amount = round(amount - net_amount, 2)
     lines = [
         "增值税电子普通发票",
         f"发票号码: {invoice_no}",
@@ -134,9 +137,9 @@ def render_invoice(
         f"销售方: {vendor}",
         f"纳税人识别号: {tax_no}",
         f"费用类型: {category_label}",
-        f"金额: {amount:.2f}",
-        f"税额: {amount * 0.06:.2f}",
-        f"价税合计: {amount * 1.06:.2f}",
+        f"金额: {net_amount:.2f}",
+        f"税额: {tax_amount:.2f}",
+        f"价税合计: {amount:.2f}",
     ]
     if nights:
         lines.append(f"住宿 {nights} 晚")
@@ -547,7 +550,7 @@ def generate_cases(
     adversarial: int = 20,
     seed: int = 42,
 ) -> list[CaseSpec]:
-    """生成 120 条评测案件（文档 §19.1：60 正常 / 40 异常 / 20 对抗）。"""
+    """生成 120 条评测案件（60 正常 / 40 异常 / 20 对抗）。"""
     rng = random.Random(seed)
     cases: list[CaseSpec] = []
 

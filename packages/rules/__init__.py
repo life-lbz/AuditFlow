@@ -1,4 +1,4 @@
-"""确定性规则引擎与规则集（文档 §9）。"""
+"""确定性规则引擎与规则集。"""
 
 from .engine import (
     RULE_VERSION,
@@ -17,9 +17,10 @@ from .engine import (
     default_rules,
     parse_date,
 )
-from .limits import extract_category_cap, extract_limits
+from .limits import DEFAULT_LIMITS, extract_category_cap, extract_limits, resolve_limits
 
 __all__ = [
+    "DEFAULT_LIMITS",
     "EvidenceRef",
     "RISK_WEIGHTS",
     "RULE_VERSION",
@@ -36,5 +37,6 @@ __all__ = [
     "default_rules",
     "extract_category_cap",
     "extract_limits",
+    "resolve_limits",
     "parse_date",
 ]

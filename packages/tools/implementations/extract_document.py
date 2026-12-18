@@ -1,4 +1,4 @@
-"""只读工具：重新解析指定文档（文档 §11.1 extract_document）。"""
+"""只读工具：重新解析指定文档（extract_document）。"""
 
 from __future__ import annotations
 

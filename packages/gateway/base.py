@@ -1,4 +1,4 @@
-"""模型网关抽象（文档 §17：统一接口 / 记录内容 / 结构化输出 / 降级）。
+"""模型网关抽象：统一接口 / 记录内容 / 结构化输出 / 降级。
 
 设计意图：
 - 所有依赖大模型的能力（文档抽取、决策、验证、embedding、rerank）统一经由 ModelGateway，
@@ -17,7 +17,7 @@ from typing import Any
 
 
 class DocumentType(str, enum.Enum):
-    """支持的文档类型（文档 §7.2）。"""
+    """支持的文档类型。"""
 
     INVOICE = "invoice"
     RECEIPT = "receipt"
@@ -29,7 +29,7 @@ class DocumentType(str, enum.Enum):
 
 @dataclass
 class ModelCallRecord:
-    """每次模型调用的记录（文档 §17.2）。
+    """每次模型调用的记录。
 
     该记录会写入 TraceEvent，用于成本、延迟与降级分析。
     """
@@ -71,7 +71,7 @@ class ModelCallRecord:
 
 @dataclass
 class ExtractionField:
-    """单个抽取字段（文档 §7.3：value + confidence + 证据区域）。"""
+    """单个抽取字段（value + confidence + 证据区域）。"""
 
     value: Any
     confidence: float = 0.0
@@ -92,7 +92,7 @@ class ExtractionRequest:
 
 @dataclass
 class ExtractionResult:
-    """结构化抽取结果（文档 §7.3）。"""
+    """结构化抽取结果。"""
 
     document_type: DocumentType
     fields: dict[str, ExtractionField] = field(default_factory=dict)
@@ -117,7 +117,7 @@ class ExtractionResult:
 
 @dataclass
 class AgentAction:
-    """Decision Agent 的一步动作（文档 §10.3）。
+    """Decision Agent 的一步动作。
 
     type == "tool"  ：调用工具，携带 tool_name 与 arguments
     type == "final" ：给出最终结论，payload 为 DecisionPayload 字典
@@ -141,7 +141,7 @@ class AgentAction:
 
 @dataclass
 class VerificationResult:
-    """Verifier 输出（文档 §12.2）。"""
+    """Verifier 输出。"""
 
     status: str  # passed / failed
     reason: str = ""
@@ -183,7 +183,7 @@ class VerificationRequest:
 
 
 class ModelGateway(ABC):
-    """模型网关统一接口（文档 §17.1）。"""
+    """模型网关统一接口。"""
 
     provider: str = "base"
 

@@ -1,4 +1,4 @@
-"""制度检索与 RAG（文档 §8）。"""
+"""制度检索与 RAG。"""
 
 from .hybrid_search import HybridSearcher, SearchHit, SearchResult
 from .indexer import (

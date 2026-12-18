@@ -1,4 +1,4 @@
-"""Action Gateway 与 Mock ERP 的联动测试（文档 §11.3、§14）。
+"""Action Gateway 与 Mock ERP 的联动测试。
 
 要求 Mock ERP 服务可用（默认 http://localhost:8010）。
 启动方式：docker compose -f infra/docker-compose.yml up -d mock-erp
@@ -82,7 +82,7 @@ async def test_idempotent_resubmit_creates_no_second_expense(session, erp_ready)
 
 @pytest.mark.asyncio
 async def test_timeout_after_commit_does_not_duplicate(session, erp_ready):
-    """附录 C.4：提交超时但 ERP 已落库，应查询确认而不是重复提交。"""
+    """提交超时但 ERP 已落库，应查询确认而不是重复提交。"""
     case = await _make_case(session, "case_erp_003")
     await erp_ready.set_failure_mode("timeout_after_commit", delay_seconds=0.2)
 
@@ -193,7 +193,7 @@ async def test_high_risk_requires_approval(session, erp_ready):
 
 @pytest.mark.asyncio
 async def test_verifier_must_pass_before_submit(session, erp_ready):
-    """Verifier 未通过时禁止提交（文档 §11.3 前置条件 1）。"""
+    """Verifier 未通过时禁止提交（前置条件 1）。"""
     case = await _make_case(session, "case_erp_007")
     gateway = ActionGateway(session, erp_ready)
     payload = gateway.build_payload(case, vendor="华住酒店")

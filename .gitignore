@@ -21,3 +21,8 @@ data/auditflow_dev.db
 data/_tmp_*/
 data/eval_report*.json
 data/_eval_report*.json
+data/*.log
+
+# 模型权重（本地部署时放在 models/，只保留说明文件）
+models/*
+!models/README.md

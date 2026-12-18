@@ -1,4 +1,4 @@
-"""混合检索测试（文档 §8）：制度切分/索引、BM25+向量召回、RRF 融合、过期过滤、rerank 降级。"""
+"""混合检索测试：制度切分/索引、BM25+向量召回、RRF 融合、过期过滤、rerank 降级。"""
 
 from __future__ import annotations
 
@@ -168,7 +168,7 @@ async def test_load_active_chunks_excludes_expired_and_future(session, gateway):
     chunks = await load_active_chunks(session, today=today)
     assert {chunk["policy_id"] for chunk in chunks} == {"policy_active", "policy_boundary"}
 
-    # 过期版本仍保留在库中（文档 §8.2：保留但默认不检索）
+    # 过期版本仍保留在库中（保留但默认不检索）
     all_rows = (await session.execute(select(PolicyChunk))).scalars().all()
     assert len(all_rows) == 4
 

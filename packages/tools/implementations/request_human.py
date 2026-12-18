@@ -1,4 +1,4 @@
-"""写工具：创建人工任务（文档 §11.1 request_human）。"""
+"""写工具：创建人工任务（request_human）。"""
 
 from __future__ import annotations
 

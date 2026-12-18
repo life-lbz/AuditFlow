@@ -1,6 +1,6 @@
-"""Decision Agent 提示词（文档 §10.6 提示词原则 + 附录 B 草案）。
+"""Decision Agent 的提示词模板与版本管理。
 
-提示词版本随内容变化递增，并写入 Trace 的 prompt_version 字段（文档 §17.2）。
+提示词版本随内容变化递增，并写入 Trace 的 prompt_version 字段。
 """
 
 from __future__ import annotations

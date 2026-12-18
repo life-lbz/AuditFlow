@@ -105,6 +105,20 @@ export const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   unknown: '未知类型',
 };
 
+/** 职级：员工 / 主管 / 总监 / 副总及以上 */
+export const LEVEL_LABELS: Record<string, string> = {
+  employee: '员工',
+  manager: '主管',
+  director: '总监',
+  vp: '副总及以上',
+};
+
+/** 城市档位：一线城市 / 其他城市 */
+export const CITY_TIER_LABELS: Record<string, string> = {
+  tier1: '一线城市',
+  other: '其他城市',
+};
+
 export function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status;
 }
@@ -144,6 +158,16 @@ export function documentTypeLabel(type: string | null): string {
   return DOCUMENT_TYPE_LABELS[type] ?? type;
 }
 
+export function levelLabel(level: string | null | undefined): string {
+  if (!level) return '—';
+  return LEVEL_LABELS[level] ?? level;
+}
+
+export function cityTierLabel(tier: string | null | undefined): string {
+  if (!tier) return '—';
+  return CITY_TIER_LABELS[tier] ?? tier;
+}
+
 export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('zh-CN', {
     style: 'currency',
@@ -171,6 +195,15 @@ export function formatClock(value: string | null | undefined): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+/** 紧凑时间：MM-DD HH:mm（审批应完成时间等场景使用） */
+export function formatMonthDayTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (input: number) => String(input).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function formatPercent(value: number, digits = 1): string {

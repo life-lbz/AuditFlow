@@ -1,4 +1,4 @@
-"""评测指标计算（文档 §19.2）。
+"""评测指标计算。
 
 所有指标均由确定性代码计算，不依赖人工主观判断：
 - 字段抽取 P/R/F1
@@ -367,7 +367,7 @@ def compute_suite_metrics(outcomes: list[CaseOutcome]) -> SuiteMetrics:
             "avg_tool_steps": round(statistics.fmean([o.tool_calls for o in subset]), 2),
         }
 
-    # 失败案例清单（文档 §18.3 失败归因）
+    # 失败案例清单（失败归因）
     for o in outcomes:
         if o.decision_correct:
             continue
@@ -388,7 +388,7 @@ def compute_suite_metrics(outcomes: list[CaseOutcome]) -> SuiteMetrics:
 
 
 def _attribute(o: CaseOutcome) -> str:
-    """失败归因分类（文档 §18.3）。"""
+    """失败归因分类。"""
     tags = set(o.tags or [])
     if "degraded_ocr" in tags:
         return "感知错误/抽取错误（OCR 质量下降）"

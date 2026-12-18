@@ -1,4 +1,4 @@
-"""评测执行器（文档 §19：数据集 / 指标 / 对照实验）。
+"""评测执行器：数据集 / 指标 / 对照实验。
 
 用法：
     python -m packages.evals.runner --suite auditflow-v1 --limit 20

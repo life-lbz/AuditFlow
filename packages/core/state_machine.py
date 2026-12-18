@@ -1,4 +1,4 @@
-"""案件状态机（文档 §5：14 个状态 + §5.6 正式迁移表 + 乐观锁）。
+"""案件状态机（14 个状态 + 正式迁移表 + 乐观锁）。
 
 所有状态迁移必须通过 transition() 执行，不允许直接改 case.status。
 """
@@ -68,12 +68,13 @@ async def _decision_schema_valid(session: AsyncSession, case: Case, context: dic
 
 
 async def _is_low_risk_auto_allowed(session: AsyncSession, case: Case, context: dict[str, Any]) -> bool:
-    """自动提交前置（文档 §2.5）：低风险 + 人工确认信号由 context 给出。"""
+    """自动提交前置：低风险 + 人工确认信号由 context 给出。"""
     return case.risk_level == "low" and bool(context.get("auto_submit_allowed"))
 
 
 async def _reviewer_authorized(session: AsyncSession, case: Case, context: dict[str, Any]) -> bool:
-    return context.get("actor_role") in {"reviewer", "admin"}
+    # 多级审批：部门主管可以是最终节点（小额单据），分管副总与总经理是末级审批人
+    return context.get("actor_role") in {"manager", "reviewer", "exec", "chairman", "admin"}
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ class Transition:
     retry_policy: str = ""
 
 
-# 文档 §5.6 正式状态迁移表
+# 正式状态迁移表
 TRANSITIONS: tuple[Transition, ...] = (
     Transition(CaseEvent.DOCUMENTS_UPLOADED, CaseStatus.CREATED, CaseStatus.INGESTED,
                guard=_has_documents, side_effect="保存哈希和存储地址", retry_policy="上传失败重试 2 次"),
@@ -114,7 +115,7 @@ TRANSITIONS: tuple[Transition, ...] = (
                side_effect="创建补材料任务", retry_policy="等待用户"),
     Transition(CaseEvent.HIGH_RISK_CONFLICT, CaseStatus.VALIDATED, CaseStatus.ESCALATED,
                side_effect="提升风险等级", retry_policy="等待人工"),
-    # ---- 以下迁移补全方案 §5.3 异常回路，使补材料/驳回/补偿路径可闭环 ----
+    # ---- 以下迁移补全异常回路，使补材料/驳回/补偿路径可闭环 ----
     Transition(CaseEvent.DOCUMENTS_UPLOADED, CaseStatus.NEEDS_INFO, CaseStatus.EXTRACTED,
                guard=_has_documents, side_effect="保存补充材料哈希", retry_policy="上传失败重试 2 次"),
     Transition(CaseEvent.EVIDENCE_MISSING, CaseStatus.WAITING_APPROVAL, CaseStatus.NEEDS_INFO,
@@ -184,7 +185,7 @@ async def transition(
     actor: str,
     context: dict[str, Any] | None = None,
 ) -> Case:
-    """统一状态迁移入口（文档 §5.6）。
+    """统一状态迁移入口。
 
     - 校验迁移合法性（状态 + 事件）
     - 执行守卫条件
@@ -217,7 +218,7 @@ async def transition(
 
     await session.refresh(case)
 
-    # Trace（文档 §18：所有状态迁移可追踪）
+    # Trace（所有状态迁移可追踪）
     trace = TraceEvent(
         id=f"evt_{uuid.uuid4().hex[:12]}",
         trace_id=case.trace_id or f"trace_{case_id}",

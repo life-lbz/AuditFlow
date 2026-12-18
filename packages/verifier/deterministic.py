@@ -1,4 +1,4 @@
-"""第一层验证：确定性检查（文档 §12.1）。
+"""第一层验证：确定性检查。
 
 不依赖模型，全部由代码判定：
 - 结论引用的证据是否真实存在
@@ -36,17 +36,19 @@ def verify_deterministic(ctx: DeterministicContext) -> VerificationResult:
     action = decision.get("decision")
     evidence_ids = [str(e) for e in (decision.get("evidence_ids") or [])]
 
-    # 1) 证据引用必须真实存在（文档 §12.1：证据引用是否存在）
-    known_ids = {str(e.get("evidence_id")) for e in ctx.candidate_evidence if e.get("evidence_id")}
-    unknown = [e for e in evidence_ids if e not in known_ids]
-    if unknown:
-        failed_checks.append("evidence_not_found")
-        reasons.append(f"结论引用了不存在的证据：{', '.join(unknown[:3])}")
+    # 1) 证据引用必须真实存在（仅约束直接放行的 approve；
+    #    补件/转人工/驳回属于不放行的保守结论，不应因未引用证据被判失败）
+    if action == "approve":
+        known_ids = {str(e.get("evidence_id")) for e in ctx.candidate_evidence if e.get("evidence_id")}
+        unknown = [e for e in evidence_ids if e not in known_ids]
+        if unknown:
+            failed_checks.append("evidence_not_found")
+            reasons.append(f"结论引用了不存在的证据：{', '.join(unknown[:3])}")
 
-    # 2) 结论必须至少引用一条证据
-    if not evidence_ids:
-        failed_checks.append("evidence_coverage")
-        reasons.append("结论未引用任何证据")
+        # 2) approve 必须至少引用一条证据
+        if not evidence_ids:
+            failed_checks.append("evidence_coverage")
+            reasons.append("结论未引用任何证据")
 
     # 3) approve 必须有制度条款支撑
     if action == "approve":
@@ -77,7 +79,12 @@ def verify_deterministic(ctx: DeterministicContext) -> VerificationResult:
         failed_checks.append("reject_without_reason")
         reasons.append("reject 结论缺少失败依据")
 
-    # 7) ERP 回执与提交参数一致性（提交后验证，文档 §12.1）
+    # 7) escalate 必须说明转人工原因，避免产生无信息的人工工单
+    if action == "escalate" and not (decision.get("summary") or decision.get("missing_items")):
+        failed_checks.append("escalate_without_reason")
+        reasons.append("escalate 结论未说明转人工原因")
+
+    # 8) ERP 回执与提交参数一致性（提交后验证）
     if ctx.erp_snapshot and ctx.erp_payload:
         mismatches: list[str] = []
         snapshot = ctx.erp_snapshot

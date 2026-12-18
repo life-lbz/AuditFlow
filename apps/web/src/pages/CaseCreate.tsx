@@ -85,7 +85,7 @@ export function CaseCreate() {
                 </Form.Item>
               </Col>
               <Col xs={24} sm={12}>
-                <Form.Item name="amount" label="申请金额（元）" rules={[{ required: true, message: '请输入申请金额' }]}>
+                <Form.Item name="amount" label="申请金额（价税合计，元）" rules={[{ required: true, message: '请输入申请金额' }]}>
                   <InputNumber min={0.01} precision={2} disabled={Boolean(draft) || submitting} style={{ width: '100%' }} />
                 </Form.Item>
               </Col>

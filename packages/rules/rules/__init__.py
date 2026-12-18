@@ -1,4 +1,4 @@
-"""AuditFlow 确定性规则（文档 §9.1 全部 8 条）。"""
+"""AuditFlow 确定性规则（全部 8 条）。"""
 
 from .amount_matches_bank import AmountMatchesBank
 from .amount_matches_receipt import AmountMatchesReceipt

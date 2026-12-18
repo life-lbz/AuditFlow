@@ -1,4 +1,4 @@
-"""状态机测试（文档 §5.6）：主链路、非法迁移、守卫、乐观锁、fatal。"""
+"""状态机测试：主链路、非法迁移、守卫、乐观锁、fatal。"""
 
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ async def test_happy_path_to_completed(factory):
         assert case.status == CaseStatus.COMPLETED.value
         assert case.state_version == len(CHAIN_TO_VERIFIED) + 3
 
-        # 每次迁移都应写入 Trace 事件（文档 §18）
+        # 每次迁移都应写入 Trace 事件
         result = await s.execute(
             select(TraceEvent).where(TraceEvent.case_id == case.id)
         )
@@ -137,7 +137,7 @@ async def test_fatal_error_from_active_state(factory):
 
 
 async def test_auto_submit_guard(factory):
-    """AUTO_SUBMIT_ALLOWED 仅对低风险案件放行（文档 §2.5）。"""
+    """AUTO_SUBMIT_ALLOWED 仅对低风险案件放行。"""
     # 非低风险：拒绝
     case = await make_case(factory)
     async with factory() as s:

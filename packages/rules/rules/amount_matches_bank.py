@@ -1,4 +1,4 @@
-"""规则：发票金额与银行流水金额一致（文档 §9.1 amount_matches_bank）。"""
+"""规则：发票金额与银行流水金额一致（amount_matches_bank）。"""
 
 from __future__ import annotations
 

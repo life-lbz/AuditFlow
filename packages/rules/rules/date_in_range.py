@@ -1,4 +1,4 @@
-"""规则：票据日期在出差日期范围内（文档 §9.1 date_in_range）。"""
+"""规则：票据日期在出差日期范围内（date_in_range）。"""
 
 from __future__ import annotations
 

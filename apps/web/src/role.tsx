@@ -1,4 +1,4 @@
-// 角色上下文：全局维护员工/审核员/管理员身份，并同步到 API 请求头
+// 登录与身份上下文：账号口令登录，角色由管理员在后台分配，前端不再提供角色切换
 
 import {
   createContext,
@@ -9,97 +9,118 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { api, setApiIdentity } from './api';
-import type { Role } from './types';
+import { ApiError, api, getAccessToken, setAccessToken, setApiIdentity } from './api';
+import type { Role, UserInfo } from './types';
 
 export const ROLE_LABELS: Record<Role, string> = {
   employee: '员工',
-  reviewer: '审核员',
+  manager: '部门主管',
+  reviewer: '财务',
+  exec: '分管副总',
+  chairman: '总经理',
   admin: '管理员',
-};
-
-export const ROLE_USER_IDS: Record<Role, string> = {
-  employee: 'u_1002',
-  reviewer: 'reviewer_demo',
-  admin: 'admin_demo',
 };
 
 interface RoleContextValue {
   role: Role;
   userId: string;
-  setRole: (role: Role) => void;
+  user: UserInfo | null;
   authMode: 'loading' | 'dev' | 'token' | 'unavailable';
   signedIn: boolean;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
   refreshIdentity: () => Promise<boolean>;
 }
 
 const RoleContext = createContext<RoleContextValue | null>(null);
 
-function isRole(value: string | null): value is Role {
-  return value === 'employee' || value === 'reviewer' || value === 'admin';
-}
-
-function readStoredRole(): Role {
-  try {
-    const stored = window.localStorage.getItem('auditflow.role');
-    if (isRole(stored)) return stored;
-  } catch {
-    // 忽略隐私模式下的存储异常
-  }
-  return 'employee';
+function isRole(value: string | null | undefined): value is Role {
+  return (
+    value === 'employee' ||
+    value === 'manager' ||
+    value === 'reviewer' ||
+    value === 'exec' ||
+    value === 'chairman' ||
+    value === 'admin'
+  );
 }
 
 export function RoleProvider({ children }: { children: ReactNode }) {
-  const [role, setRoleState] = useState<Role>(() => {
-    const initial = readStoredRole();
-    setApiIdentity(initial, ROLE_USER_IDS[initial]);
-    return initial;
-  });
+  const [user, setUser] = useState<UserInfo | null>(null);
   const [authMode, setAuthMode] = useState<RoleContextValue['authMode']>('loading');
-  const [identity, setIdentity] = useState<{ role: Role; userId: string } | null>(null);
+
+  const applyUser = useCallback((next: UserInfo | null) => {
+    setUser(next);
+    if (next && isRole(next.role)) {
+      setApiIdentity(next.role, next.id);
+    } else {
+      setApiIdentity('employee', '');
+    }
+  }, []);
 
   const refreshIdentity = useCallback(async () => {
-    try {
-      const user = await api.currentUser();
-      if (!isRole(user.role)) return false;
-      setIdentity({ role: user.role, userId: user.user_id });
-      return true;
-    } catch {
-      setIdentity(null);
+    if (!getAccessToken()) {
+      applyUser(null);
       return false;
     }
-  }, []);
+    try {
+      const me = await api.currentUser();
+      if (!isRole(me.role)) {
+        applyUser(null);
+        return false;
+      }
+      applyUser(me);
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setAccessToken('');
+      }
+      applyUser(null);
+      return false;
+    }
+  }, [applyUser]);
 
   useEffect(() => {
-    api.authMode().then(({ mode }) => {
-      if (mode === 'dev') setAuthMode('dev');
-      else {
-        setAuthMode('token');
-        void refreshIdentity();
-      }
-    }).catch(() => setAuthMode('unavailable'));
+    api
+      .authMode()
+      .then(async ({ mode }) => {
+        setAuthMode(mode === 'dev' ? 'dev' : 'token');
+        await refreshIdentity();
+      })
+      .catch(() => setAuthMode('unavailable'));
   }, [refreshIdentity]);
 
-  const setRole = useCallback((next: Role) => {
-    setRoleState(next);
-    setApiIdentity(next, ROLE_USER_IDS[next]);
+  const login = useCallback(
+    async (username: string, password: string) => {
+      const result = await api.login(username, password);
+      setAccessToken(result.access_token);
+      applyUser(result);
+    },
+    [applyUser],
+  );
+
+  const logout = useCallback(async () => {
     try {
-      window.localStorage.setItem('auditflow.role', next);
+      await api.logout();
     } catch {
-      // 忽略存储异常
+      // 无状态 Token：即使请求失败也允许本地退出
     }
-  }, []);
+    setAccessToken('');
+    applyUser(null);
+  }, [applyUser]);
 
   const value = useMemo<RoleContextValue>(
     () => ({
-      role: identity?.role ?? role,
-      userId: identity?.userId ?? ROLE_USER_IDS[role],
-      setRole,
+      role: user?.role ?? 'employee',
+      userId: user?.id ?? '',
+      user,
       authMode,
-      signedIn: authMode === 'dev' || identity !== null,
+      signedIn: user !== null,
+      login,
+      logout,
       refreshIdentity,
     }),
-    [role, setRole, authMode, identity, refreshIdentity],
+    [user, authMode, login, logout, refreshIdentity],
   );
 
   return <RoleContext.Provider value={value}>{children}</RoleContext.Provider>;

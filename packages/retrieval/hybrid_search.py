@@ -1,4 +1,4 @@
-"""混合检索（文档 §8.3：关键词 + 向量 → RRF 融合 → rerank → top-k）。"""
+"""混合检索：关键词 + 向量 → RRF 融合 → rerank → top-k。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import get_settings
@@ -47,7 +48,7 @@ class SearchHit:
         }
 
     def citation(self) -> str:
-        """可引用的制度出处（文档 §8.4）。"""
+        """可引用的制度出处。"""
         page = f" 第{self.page_no}页" if self.page_no else ""
         return f"{self.policy_id} v{self.version} · {self.section}{page}"
 
@@ -97,13 +98,13 @@ class HybridSearcher:
         # 1) 关键词召回
         keyword_ranked = self._keyword_search(query, chunks, settings.retrieval_keyword_k)
 
-        # 2) 向量召回
-        vector_ranked = await self._vector_search(query, chunks, settings.retrieval_vector_k)
+        # 2) 向量召回（PostgreSQL 走 pgvector 索引，其他场景回退内存余弦）
+        vector_ranked = await self._vector_search(session, query, chunks, settings.retrieval_vector_k)
 
         # 3) RRF 融合
         fused = self._rrf_fuse(keyword_ranked, vector_ranked, settings.retrieval_fusion_k)
 
-        # 4) rerank（文档 §8.3 最后一步）
+        # 4) rerank（检索链路最后一步）
         reranked = await self.reranker.rerank(query, fused, top_k=top_k)
 
         return SearchResult(
@@ -160,11 +161,19 @@ class HybridSearcher:
         return scored[:k]
 
     async def _vector_search(
-        self, query: str, chunks: list[dict[str, Any]], k: int
+        self, session: AsyncSession, query: str, chunks: list[dict[str, Any]], k: int
     ) -> list[tuple[dict[str, Any], float]]:
         if not any(c.get("embedding") for c in chunks):
             return []
         q_vec = (await self.gateway.embed([query]))[0]
+
+        # PostgreSQL：先用 pgvector 索引召回，再与「当前有效条款」求交；
+        # 未回填向量或非 PostgreSQL 时退化为内存余弦，保证测试与历史数据可用。
+        if _is_postgres(session):
+            ranked = await self._vector_search_pg(session, q_vec, chunks, k)
+            if ranked:
+                return ranked
+
         scored: list[tuple[dict[str, Any], float]] = []
         for chunk in chunks:
             vec = chunk.get("embedding") or []
@@ -173,6 +182,32 @@ class HybridSearcher:
             scored.append((chunk, _cosine(q_vec, vec)))
         scored.sort(key=lambda x: -x[1])
         return scored[:k]
+
+    async def _vector_search_pg(
+        self,
+        session: AsyncSession,
+        q_vec: list[float],
+        chunks: list[dict[str, Any]],
+        k: int,
+    ) -> list[tuple[dict[str, Any], float]]:
+        """使用 pgvector 的 HNSW 索引做余弦近邻召回。"""
+        active = {c["chunk_id"]: c for c in chunks}
+        literal = "[" + ",".join(f"{float(x):.6f}" for x in q_vec) + "]"
+        stmt = text(
+            "SELECT id, 1 - (embedding_vec <=> CAST(:vec AS vector)) AS score "
+            "FROM policy_chunks WHERE embedding_vec IS NOT NULL "
+            "ORDER BY embedding_vec <=> CAST(:vec AS vector) LIMIT :lim"
+        )
+        rows = (await session.execute(stmt, {"vec": literal, "lim": max(k * 4, 20)})).all()
+        hits: list[tuple[dict[str, Any], float]] = []
+        for chunk_id, score in rows:
+            chunk = active.get(str(chunk_id))
+            if chunk is None:
+                continue
+            hits.append((chunk, float(score)))
+            if len(hits) >= k:
+                break
+        return hits
 
     @staticmethod
     def _rrf_fuse(
@@ -208,6 +243,14 @@ class HybridSearcher:
                 }
             )
         return result
+
+
+def _is_postgres(session: AsyncSession) -> bool:
+    """当前会话是否连接 PostgreSQL（决定是否启用 pgvector 索引检索）。"""
+    try:
+        return session.get_bind().dialect.name == "postgresql"
+    except Exception:  # noqa: BLE001 - 测试替身等场景按非 PostgreSQL 处理
+        return False
 
 
 def _tokenize(text: str) -> list[str]:

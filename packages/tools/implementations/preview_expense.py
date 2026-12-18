@@ -1,4 +1,4 @@
-"""可撤销写工具：预览报销单（文档 §11.1 preview_expense）。"""
+"""可撤销写工具：预览报销单（preview_expense）。"""
 
 from __future__ import annotations
 

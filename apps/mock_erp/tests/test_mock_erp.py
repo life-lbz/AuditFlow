@@ -1,4 +1,4 @@
-"""Mock ERP 接口测试（文档 §14）：幂等、提交流转、故障注入。"""
+"""Mock ERP 接口测试：幂等、提交流转、故障注入。"""
 
 from __future__ import annotations
 

@@ -157,6 +157,24 @@ async def test_choose_action_returns_tool_call():
 
 
 @pytest.mark.asyncio
+async def test_choose_action_repairs_truncated_json():
+    """模型输出被截断（缺右花括号）时仍应解析出结论文本，而不是直接判为不可用。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        truncated = (
+            '{"type":"final","payload":{"decision":"escalate","risk_level":"high",'
+            '"confidence":0.2,"summary":"发票缺失，转人工复核"'
+        )
+        return _completion(truncated)
+
+    gateway = _gateway(handler, retries=0)
+    action = await gateway.choose_action({"case": {"id": "c1"}}, [{"name": "search_policy"}])
+    assert action.type == "final"
+    assert action.payload["decision"] == "escalate"
+    assert "发票缺失" in action.payload["summary"]
+
+
+@pytest.mark.asyncio
 async def test_verify_fails_closed_when_model_unavailable():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, json={"error": "down"})

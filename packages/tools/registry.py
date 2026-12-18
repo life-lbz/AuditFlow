@@ -1,4 +1,4 @@
-"""工具注册表与执行器（文档 §11.1 / §11.2）。
+"""工具注册表与执行器。
 
 职责：
 - 声明工具契约（权限、输入输出 schema、超时、重试、幂等性）
@@ -41,7 +41,7 @@ class ToolError(Exception):
 
 @dataclass
 class ToolSpec:
-    """工具契约（文档 §11.2）。"""
+    """工具契约。"""
 
     name: str
     description: str
@@ -98,7 +98,7 @@ class BaseTool(ABC):
     args_model: type[BaseModel]
 
     def __init__(self) -> None:
-        # 由 args_model 自动生成 JSON Schema（文档 §11.2：参数必须经 Schema 校验）
+        # 由 args_model 自动生成 JSON Schema（参数必须经 Schema 校验）
         if self.args_model is not None:
             self.spec.input_schema = self.args_model.model_json_schema()
 
@@ -107,7 +107,7 @@ class BaseTool(ABC):
         ...
 
     def check_permission(self, ctx: ToolContext) -> None:
-        """工具级权限检查（文档 §11.3 高风险写操作前置条件）。"""
+        """工具级权限检查（高风险写操作前置条件）。"""
         if self.spec.permission == ToolPermission.HIGH_RISK_WRITE:
             if not ctx.verifier_passed:
                 raise ToolError("Verifier 未通过，禁止执行高风险写操作", error_code="verifier_required")

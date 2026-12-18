@@ -22,7 +22,8 @@ DEFAULT_URL = "postgresql+asyncpg://auditflow:auditflow@localhost:5433/auditflow
 
 
 def get_database_url() -> str:
-    return os.environ.get("DATABASE_URL", DEFAULT_URL)
+    # 优先显式环境变量（容器/CI/测试），其次 .env 中的配置，最后出厂默认
+    return os.environ.get("DATABASE_URL") or get_settings().database_url or DEFAULT_URL
 
 
 def _build_engine(url: str | None = None) -> AsyncEngine:

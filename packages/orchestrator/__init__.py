@@ -1,4 +1,4 @@
-"""案件编排层（文档 §4.1 Case Orchestrator）。"""
+"""案件编排层（Case Orchestrator）。"""
 
 from .orchestrator import (
     AGENT_MODE_AGENT,

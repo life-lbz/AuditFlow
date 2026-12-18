@@ -1,4 +1,4 @@
-"""只读工具：查询 ERP 单据状态（文档 §11.1 get_erp_record）。"""
+"""只读工具：查询 ERP 单据状态（get_erp_record）。"""
 
 from __future__ import annotations
 

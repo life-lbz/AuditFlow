@@ -1,4 +1,4 @@
-"""评测 API（文档 §19、§15：POST /eval/runs、GET /eval/runs/{id}）。"""
+"""评测 API（POST /eval/runs、GET /eval/runs/{id}）。"""
 
 from __future__ import annotations
 

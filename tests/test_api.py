@@ -117,7 +117,7 @@ async def test_invoice_amount_disagreement_blocks_erp(client, auto_submit):
 
 @pytest.mark.asyncio
 async def test_full_flow_via_api(client):
-    """附录 C.1 路径：创建 → 上传三份材料 → 运行 → 待审批 → 批准并提交 ERP。"""
+    """主链路：创建 → 上传三份材料 → 运行 → 待审批 → 批准并提交 ERP。"""
     spec = find_case_spec("normal", category="travel")
     created = await client.post(
         "/cases",
@@ -326,6 +326,51 @@ async def test_field_revision_invalidates_old_conclusions_and_versions(client):
         headers=REVIEWER_HEADERS,
     )
     assert duplicated.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_multiple_supplementary_uploads_after_needs_info(client):
+    """退回补件后应允许连续上传多份材料，而不是第一份就锁死状态。"""
+    spec = find_case_spec("normal", category="travel")
+    created = await client.post(
+        "/cases",
+        json={
+            "employee_id": "u_1001",
+            "category": spec["category"],
+            "amount": float(spec["amount"]),
+            "description": spec["description"],
+        },
+        headers=EMPLOYEE_HEADERS,
+    )
+    case_id = created.json()["id"]
+    case_dir = FIXTURES_DIR / spec["case_id"]
+    invoice = spec["documents"][0]
+    await client.post(
+        f"/cases/{case_id}/documents",
+        files={"file": (invoice["filename"], (case_dir / invoice["filename"]).read_bytes(), "text/plain")},
+        data={"declared_type": invoice["type"]},
+        headers=EMPLOYEE_HEADERS,
+    )
+    run = await client.post(f"/cases/{case_id}/run", json={}, headers=EMPLOYEE_HEADERS)
+    assert run.status_code == 200
+    assert run.json()["status"] == "NEEDS_INFO"
+
+    for doc in spec["documents"][1:]:
+        uploaded = await client.post(
+            f"/cases/{case_id}/documents",
+            files={"file": (doc["filename"], (case_dir / doc["filename"]).read_bytes(), "text/plain")},
+            data={"declared_type": doc["type"]},
+            headers=EMPLOYEE_HEADERS,
+        )
+        assert uploaded.status_code == 201, uploaded.text
+
+    detail = (await client.get(f"/cases/{case_id}", headers=EMPLOYEE_HEADERS)).json()
+    assert detail["status"] == "EXTRACTED"
+    assert len(detail["documents"]) == 3
+    assert [d["round_no"] for d in detail["documents"]] == [1, 2, 2]
+    rerun = await client.post(f"/cases/{case_id}/run", json={}, headers=EMPLOYEE_HEADERS)
+    assert rerun.status_code == 200
+    assert rerun.json()["status"] in {"WAITING_APPROVAL", "ESCALATED"}
 
 
 @pytest.mark.asyncio

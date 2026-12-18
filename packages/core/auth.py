@@ -90,7 +90,9 @@ def decode_token(token: str, *, secret: str | None = None, now: float | None = N
 def _main() -> None:
     parser = argparse.ArgumentParser(description="签发 AuditFlow 访问令牌")
     parser.add_argument("--subject", required=True, help="用户标识，如 reviewer_01")
-    parser.add_argument("--role", required=True, choices=["employee", "reviewer", "admin"])
+    parser.add_argument(
+        "--role", required=True, choices=["employee", "manager", "reviewer", "admin"]
+    )
     parser.add_argument("--ttl", type=int, default=None, help="有效期（秒），默认取 AUTH_TOKEN_TTL_SECS")
     args = parser.parse_args()
     print(create_token(args.subject, args.role, ttl_seconds=args.ttl))

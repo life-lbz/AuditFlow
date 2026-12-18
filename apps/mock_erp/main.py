@@ -1,4 +1,4 @@
-"""Mock ERP 服务（文档 §14）。
+"""Mock ERP 服务。
 
 模拟真实企业系统的副作用、延迟和异常：
 - POST /expenses            创建报销单（支持 Idempotency-Key 幂等）
@@ -96,7 +96,7 @@ async def create_expense(payload: ExpenseCreate, idempotency_key: str | None = H
     if _FAILURE.mode == FailureMode.INVALID_PAYLOAD:
         raise HTTPException(status_code=422, detail={"field": "amount", "error": "invalid (injected)"})
 
-    # 幂等：同一 key 重复创建返回同一单据（文档 §14.5「重复提交」场景的标准行为）
+    # 幂等：同一 key 重复创建返回同一单据（「重复提交」场景的标准行为）
     if idempotency_key and idempotency_key in _IDEMPOTENCY_INDEX:
         existing = _EXPENSES[_IDEMPOTENCY_INDEX[idempotency_key]]
         if _FAILURE.mode == FailureMode.DUPLICATE_SUBMIT:

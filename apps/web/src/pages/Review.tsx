@@ -13,6 +13,7 @@ import {
   statusLabel,
   formatCurrency,
   formatDateTime,
+  formatMonthDayTime,
   formatPercent,
   REASON_CODE_LABELS,
   ruleLabel,
@@ -41,6 +42,7 @@ export function Review() {
   const [detail, setDetail] = useState<CaseDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
+  const [detailKey, setDetailKey] = useState(0);
 
   const [action, setAction] = useState('approve');
   const [comment, setComment] = useState('');
@@ -101,10 +103,10 @@ export function Review() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, role]);
+  }, [selectedId, role, detailKey]);
 
   async function handleSubmit() {
-    if (!selectedId) return;
+    if (!selectedId || !canAct) return;
     if (action !== 'approve' && !comment.trim()) {
       setActionError('该操作需要填写审批意见');
       return;
@@ -132,6 +134,9 @@ export function Review() {
       setComment('');
       setAction('approve');
       setReasonCode('conclusion_error');
+      if (response.status === 'WAITING_APPROVAL') {
+        setDetailKey((value) => value + 1);
+      }
     } catch (err: unknown) {
       setActionError(errorMessage(err));
     } finally {
@@ -140,6 +145,19 @@ export function Review() {
   }
 
   const failedChecks = detail?.checks.filter((check) => check.status === 'failed') ?? [];
+
+  const currentSteps = (detail?.approval_steps ?? []).filter(
+    (step) =>
+      step.case_version === detail?.content_version &&
+      step.submission_round === detail?.submission_round,
+  );
+  const pendingStep = currentSteps.find((step) => step.status === 'pending') ?? null;
+  const canAct =
+    detail?.status === 'WAITING_APPROVAL' &&
+    pendingStep !== null &&
+    (role === 'admin' ||
+      (pendingStep.required_role === role &&
+        (!pendingStep.assignee_id || pendingStep.assignee_id === userId)));
 
   return (
     <div className="page">
@@ -278,6 +296,69 @@ export function Review() {
                   )}
                 </section>
 
+                <section className="panel">
+                  <div className="panel__head">
+                    <div>
+                      <h3>审批链</h3>
+                      <p className="panel__sub">按部门主管 → 财务 → 分管副总 → 总经理 → 管理员规则自动生成</p>
+                    </div>
+                    {pendingStep && (
+                      <span className="badge badge--amber">
+                        当前：{pendingStep.required_role_label}
+                        {pendingStep.assignee_name ? ` · ${pendingStep.assignee_name}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  {currentSteps.length === 0 ? (
+                    <EmptyState
+                      compact
+                      title="尚未生成审批链"
+                      description="案件进入待审批后按组织关系与金额自动生成。"
+                    />
+                  ) : (
+                    <ol className="approval-list">
+                      {currentSteps.map((step) => (
+                        <li key={step.id}>
+                          <div className="approval-list__head">
+                            <strong>
+                              {step.step_no}. {step.required_role_label}
+                            </strong>
+                            <span
+                              className={`badge badge--${
+                                step.status === 'pending'
+                                  ? 'amber'
+                                  : step.status === 'approved'
+                                    ? 'green'
+                                    : step.status === 'rejected'
+                                      ? 'red'
+                                      : 'slate'
+                              }`}
+                            >
+                              {step.status_label || step.status}
+                            </span>
+                          </div>
+                          <div className="approval-list__reviewer">
+                            {step.assignee_name ? `处理人：${step.assignee_name}` : '按角色匹配处理人'}
+                            {step.acted_at ? ` · ${formatDateTime(step.acted_at)}` : ''}
+                          </div>
+                          <div className="approval-list__reviewer">
+                            {step.due_at ? `应完成：${formatMonthDayTime(step.due_at)}` : '应完成：未设置'}
+                            {step.escalated_at && (
+                              <span className="badge badge--red" style={{ marginLeft: 6 }}>
+                                已超时升级
+                              </span>
+                            )}
+                            {step.escalated_at && (
+                              <span className="muted"> · {formatMonthDayTime(step.escalated_at)}</span>
+                            )}
+                          </div>
+                          {step.comment && <p className="approval-list__comment">{step.comment}</p>}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+
                 <div className="review-summary-grid">
                   <section className="panel">
                     <div className="panel__head">
@@ -391,6 +472,14 @@ export function Review() {
                     </Notice>
                   )}
 
+                  {!canAct && (
+                    <Notice tone="warning" title="当前节点不由你处理">
+                      当前审批节点为「{pendingStep?.required_role_label ?? '—'}」
+                      {pendingStep?.assignee_name ? `（处理人：${pendingStep.assignee_name}）` : ''}
+                      ，请等待该节点处理完成后再操作。
+                    </Notice>
+                  )}
+
                   <div className="action-options">
                     {ACTIONS.map((item) => (
                       <button
@@ -437,7 +526,7 @@ export function Review() {
                       type="button"
                       className={`button ${action === 'reject' || action === 'terminate' ? 'button--danger' : 'button--primary'}`}
                       onClick={() => void handleSubmit()}
-                      disabled={submitting}
+                      disabled={submitting || !canAct}
                     >
                       {submitting ? '提交中…' : `提交：${actionLabel(action)}`}
                     </button>

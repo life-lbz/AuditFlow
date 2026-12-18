@@ -1,4 +1,4 @@
-"""评测框架（文档 §19：数据集、指标、对照实验）。"""
+"""评测框架：数据集、指标、对照实验。"""
 
 from .metrics import (
     CATEGORY_POLICY_MAP,

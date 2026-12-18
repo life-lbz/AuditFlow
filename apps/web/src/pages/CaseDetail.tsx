@@ -17,6 +17,7 @@ import {
   formatAny,
   formatCurrency,
   formatDateTime,
+  formatMonthDayTime,
   formatPercent,
   REASON_CODE_LABELS,
   ruleLabel,
@@ -755,6 +756,60 @@ export function CaseDetailPage() {
                   ))}
                 </div>
               </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="panel__head">
+              <div>
+                <h3>审批链</h3>
+                <p className="panel__sub">多级审批：部门主管 → 财务 → 分管副总 → 总经理 → 管理员</p>
+              </div>
+            </div>
+            {detail.approval_steps.length === 0 ? (
+              <EmptyState compact title="暂无审批链" description="进入待审批后按组织关系与金额自动生成。" />
+            ) : (
+              <ol className="approval-list">
+                {detail.approval_steps.map((step) => (
+                  <li key={step.id}>
+                    <div className="approval-list__head">
+                      <strong>
+                        第 {step.step_no} 级 · {step.required_role_label}
+                      </strong>
+                      <span
+                        className={`badge badge--${
+                          step.status === 'pending'
+                            ? 'amber'
+                            : step.status === 'approved'
+                              ? 'green'
+                              : step.status === 'rejected'
+                                ? 'red'
+                                : 'slate'
+                        }`}
+                      >
+                        {step.status_label || step.status}
+                      </span>
+                    </div>
+                    <div className="approval-list__reviewer">
+                      {step.assignee_name ? `处理人：${step.assignee_name}` : '按角色匹配处理人'}
+                      {step.acted_at ? ` · ${formatDateTime(step.acted_at)}` : ''}
+                      {step.case_version ? ` · 材料 v${step.case_version} / 第 ${step.submission_round} 轮` : ''}
+                    </div>
+                    <div className="approval-list__reviewer">
+                      {step.due_at ? `应完成：${formatMonthDayTime(step.due_at)}` : '应完成：未设置'}
+                      {step.escalated_at && (
+                        <span className="badge badge--red" style={{ marginLeft: 6 }}>
+                          已超时升级
+                        </span>
+                      )}
+                      {step.escalated_at && (
+                        <span className="muted"> · {formatMonthDayTime(step.escalated_at)}</span>
+                      )}
+                    </div>
+                    {step.comment && <p className="approval-list__comment">{step.comment}</p>}
+                  </li>
+                ))}
+              </ol>
             )}
           </section>
 

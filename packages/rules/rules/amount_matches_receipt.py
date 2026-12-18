@@ -1,4 +1,4 @@
-"""规则：发票金额与收据金额一致（文档 §9.1 amount_matches_receipt）。"""
+"""规则：发票金额与收据金额一致（amount_matches_receipt）。"""
 
 from __future__ import annotations
 

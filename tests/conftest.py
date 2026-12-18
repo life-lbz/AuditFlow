@@ -15,6 +15,8 @@ from sqlalchemy.pool import StaticPool
 os.environ.setdefault("STORAGE_BACKEND", "local")
 os.environ.setdefault("MODEL_PROVIDER", "stub")
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+# 默认 dev 鉴权，测试直接用 X-Role / X-User-Id；需要 Token 的用例自行 monkeypatch 切换
+os.environ.setdefault("AUTH_MODE", "dev")
 # Mock ERP 走进程内 ASGI，测试无需启动 Docker 容器
 os.environ.setdefault("MOCK_ERP_INPROCESS", "true")
 

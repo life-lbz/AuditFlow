@@ -261,11 +261,81 @@ async def backfill_evidence() -> None:
     )
 
 
+async def seed_users(*, password: str = "demo1234") -> int:
+    """创建演示部门与账号（本地开发用；生产由 HR 系统同步）。"""
+    from packages.core.models import Department, User
+    from packages.core.password import hash_password
+
+    departments = [
+        ("dept_rd", "研发部", "u_2001"),
+        ("dept_mkt", "市场部", "u_2003"),
+        ("dept_fin", "财务部", None),
+        ("dept_admin", "管理部", None),
+    ]
+    users = [
+        # id, username, display_name, role, department, manager, level, city_tier
+        ("u_1002", "u_1002", "张伟", "employee", "dept_rd", "u_2001", "employee", "tier1"),
+        ("u_1007", "u_1007", "李娜", "employee", "dept_mkt", "u_2003", "employee", "tier1"),
+        ("u_2001", "u_2001", "刘建国", "manager", "dept_rd", None, "manager", "tier1"),
+        ("u_2003", "u_2003", "陈晓", "manager", "dept_mkt", None, "manager", "tier1"),
+        ("reviewer_demo", "reviewer_demo", "王敏（财务）", "reviewer", "dept_fin", None, "employee", "other"),
+        ("exec_demo", "exec_demo", "周涛（分管副总）", "exec", "dept_admin", None, "vp", "tier1"),
+        ("chairman_demo", "chairman_demo", "孙明（总经理）", "chairman", "dept_admin", None, "vp", "tier1"),
+        ("admin_demo", "admin_demo", "赵磊（管理员）", "admin", "dept_admin", None, "employee", "other"),
+    ]
+
+    async with SessionLocal() as session:
+        for dept_id, name, manager_id in departments:
+            department = await session.get(Department, dept_id)
+            if department is None:
+                department = Department(id=dept_id, name=name, manager_id=manager_id)
+                session.add(department)
+            else:
+                department.name = name
+                department.manager_id = manager_id or department.manager_id
+        await session.flush()
+
+        password_hash = hash_password(password)
+        for user_id, username, display_name, role, dept_id, manager_id, level, city_tier in users:
+            user = await session.get(User, user_id)
+            if user is None:
+                session.add(
+                    User(
+                        id=user_id,
+                        username=username,
+                        display_name=display_name,
+                        email=f"{username}@example.com",
+                        password_hash=password_hash,
+                        role=role,
+                        department_id=dept_id,
+                        manager_id=manager_id,
+                        level=level,
+                        city_tier=city_tier,
+                        active=1,
+                    )
+                )
+            else:
+                user.username = username
+                user.display_name = display_name
+                user.role = role
+                user.department_id = dept_id
+                user.manager_id = manager_id
+                user.level = level
+                user.city_tier = city_tier
+                user.active = 1
+                if not user.password_hash:
+                    user.password_hash = password_hash
+        await session.commit()
+
+    print(f"[users] 已创建/更新 {len(departments)} 个部门、{len(users)} 个账号（初始密码 {password}）")
+    return len(users)
+
+
 async def main_async(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="AuditFlow 种子数据")
     parser.add_argument(
         "command",
-        choices=["all", "policies", "fixtures", "evals", "demo-case", "backfill"],
+        choices=["all", "policies", "fixtures", "evals", "demo-case", "backfill", "users"],
         help="要执行的步骤",
     )
     parser.add_argument("--case-id", default=None, help="demo-case 时指定案件 ID")
@@ -287,6 +357,8 @@ async def main_async(argv: list[str]) -> int:
         await create_demo_case(args.case_id)
     if args.command == "backfill":
         await backfill_evidence()
+    if args.command in {"all", "users"}:
+        await seed_users()
     return 0
 
 

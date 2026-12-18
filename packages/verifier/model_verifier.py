@@ -1,4 +1,4 @@
-"""第二层验证：模型验证 + 两层合并（文档 §12.1 / §12.3）。
+"""第二层验证：模型验证 + 两层合并。
 
 两层关系：
 - 确定性层先跑，失败即否决（成本低、结论可靠）。
@@ -45,7 +45,19 @@ class TwoLayerVerifier:
         if deterministic.status == "failed":
             return deterministic
 
-        # 第二层：模型（文档 §12.1 第二层）
+        # 保守结论（补件 / 转人工 / 驳回）本身不放行款项，无需再做证据充分性否决；
+        # 否则小参数量验证模型容易把「转人工」误判为证据不足而让案件直接 FAILED。
+        decision_value = str((decision or {}).get("decision") or "")
+        if decision_value in {"need_info", "escalate", "reject"}:
+            return VerificationResult(
+                status="passed",
+                reason="确定性检查通过；补件/转人工类结论不再做证据充分性否决",
+                blocking=False,
+                failed_checks=[],
+                suggested_action="none",
+            )
+
+        # 第二层：模型验证
         request = VerificationRequest(
             case_summary=case,
             decision=decision,
@@ -92,7 +104,7 @@ async def verify_with_retry(
     retry_decision: Any | None = None,
     **kwargs: Any,
 ) -> tuple[VerificationResult, bool]:
-    """验证 + 最多一次 Agent 重试（文档 §12.3）。
+    """验证 + 最多一次 Agent 重试。
 
     返回 (最终验证结果, 是否发生过重试)。
     retry_decision 为一个 async 可调用对象：返回新的 decision 字典。

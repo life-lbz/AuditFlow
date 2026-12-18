@@ -1,4 +1,4 @@
-"""只读工具：检查重复报销（文档 §11.1 check_duplicate）。"""
+"""只读工具：检查重复报销（check_duplicate）。"""
 
 from __future__ import annotations
 

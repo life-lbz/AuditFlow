@@ -1,8 +1,8 @@
-﻿"""Case Orchestrator：确定性工作流编排（文档 §4.1、§5、ADR-001）。
+﻿"""Case Orchestrator：确定性工作流编排。
 
 核心主张：
 - 正常流程由确定性状态机驱动，不消耗模型调用。
-- 只有异常路径才进入 Decision Agent（文档 §5.4 触发条件）。
+- 只有异常路径才进入 Decision Agent。
 - 所有结论都必须经过 Verifier；高风险写入必须经 Action Gateway。
 
 编排步骤与状态机严格对应：
@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..agent.runtime import DecisionAgentRuntime, make_tool_context
 from ..agent.schemas import AgentState, DecisionPayload
+from ..approval.routing import ensure_steps
 from ..core.config import PROJECT_ROOT, get_settings
 from ..core.models import (
     Approval,
@@ -36,6 +37,7 @@ from ..core.models import (
     ExtractedField,
     Check,
     TraceEvent,
+    User,
 )
 from ..core.state_machine import (
     CaseEvent,
@@ -59,11 +61,11 @@ from ..gateway.base import DocumentType, ModelGateway
 from ..gateway.factory import get_gateway
 from ..retrieval.hybrid_search import HybridSearcher, SearchHit
 from ..rules.engine import RuleContext, RuleEngine, RuleRunResult, parse_date
-from ..rules.limits import extract_category_cap, extract_limits
+from ..rules.limits import extract_category_cap, resolve_limits
 from ..tools.registry import ToolRegistry
 from ..verifier.model_verifier import TwoLayerVerifier
 
-# 实验组（文档 §19.3）
+# 实验组
 AGENT_MODE_FIXED = "fixed_workflow"          # A：固定工作流，不使用 Agent
 AGENT_MODE_AGENT = "single_agent"            # B：单 Agent 处理异常（无 Verifier）
 AGENT_MODE_AGENT_VERIFIER = "single_agent_verifier"  # C：单 Agent + Verifier（默认）
@@ -76,7 +78,7 @@ AGENT_MODES = (
     AGENT_MODE_AGENT_RESEARCHER,
 )
 
-# Agent 触发原因（文档 §5.4）
+# Agent 触发原因
 TRIGGER_MISSING_DOCS = "missing_documents"
 TRIGGER_LOW_CONFIDENCE = "low_extraction_confidence"
 TRIGGER_AMOUNT_MISMATCH = "amount_mismatch"
@@ -245,6 +247,9 @@ class CaseOrchestrator:
             await self._advance(case, CaseEvent.APPROVAL_REQUIRED, result, trace_id)
             result.needs_approval = True
             result.status = CaseStatus.WAITING_APPROVAL.value
+            # 进入待审批时按组织关系与金额阈值生成多级审批链
+            case = await self._reload(case_id)
+            await ensure_steps(self.session, case)
             return result
 
         except (TransitionError, GuardFailedError, OptimisticLockError) as exc:
@@ -453,9 +458,9 @@ class CaseOrchestrator:
         evidence_by_field, policy_evidence = await self._persist_evidence(case, cf, docs, all_hits, trace_id)
         result.evidence_count = len(evidence_by_field) + len(policy_evidence)
 
-        # 3) 额度解析
+        # 3) 额度解析：制度默认值 + 检索命中覆盖
         chunks = [h.as_dict() for h in all_hits]
-        limits = extract_limits(chunks)
+        limits = resolve_limits(chunks)
         cap = extract_category_cap(chunks, case.category)
         if cap is not None:
             limits["category_cap"] = cap
@@ -463,11 +468,22 @@ class CaseOrchestrator:
         # 4) 历史案件（重复报销比对）
         history = await self._load_history(case)
 
+        # 员工职级与城市档位：案件快照优先，缺失时取用户档案
+        employee = await session.get(User, case.employee_id) if case.employee_id else None
+        employee_level = case.employee_level or (employee.level if employee else "employee")
+        city_tier = case.city_tier or (employee.city_tier if employee else "other")
+
         whitelist, blacklist = load_vendor_lists()
+        settings = get_settings()
 
         ctx = RuleContext(
             case_id=case.id,
             employee_id=case.employee_id,
+            employee_level=employee_level or "employee",
+            city_tier=city_tier or "other",
+            submission_limit_days=settings.submission_time_limit_days,
+            split_window_days=settings.split_window_days,
+            company_title=settings.company_title,
             category=case.category,
             amount=float(case.amount or 0),
             description=case.description or "",
@@ -607,7 +623,12 @@ class CaseOrchestrator:
         grouped: dict[str, dict[str, Any]] = {}
         for field_row, _doc, past_case in rows:
             entry = grouped.setdefault(
-                past_case.id, {"case_id": past_case.id, "status": past_case.status}
+                past_case.id,
+                {
+                    "case_id": past_case.id,
+                    "status": past_case.status,
+                    "employee_id": past_case.employee_id,
+                },
             )
             entry[field_row.field_name] = _coerce(field_row.value)
         return list(grouped.values())
@@ -622,7 +643,7 @@ class CaseOrchestrator:
         trace_id: str,
         result: OrchestrationResult,
     ) -> tuple[DecisionPayload, list[str]]:
-        """决定走确定性决策还是 Decision Agent（文档 §5.4）。"""
+        """决定走确定性决策还是 Decision Agent。"""
         triggers = self._agent_triggers(case, ctx, rule_outcome, hits)
         use_agent = bool(triggers) and self.mode != AGENT_MODE_FIXED
 
@@ -658,7 +679,7 @@ class CaseOrchestrator:
         rule_outcome: RuleRunResult,
         hits: list[SearchHit],
     ) -> list[str]:
-        """Agent 触发条件（文档 §5.4）。"""
+        """Agent 触发条件。"""
         triggers: list[str] = []
 
         required = REQUIRED_DOCUMENTS.get(case.category, ())

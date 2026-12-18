@@ -1,10 +1,10 @@
-"""Decision Agent 运行时（文档 §10.3 循环 / §10.4 预算 / ADR-001）。
+"""Decision Agent 运行时：动作循环与预算控制。
 
 设计要点：
 - 单 Agent，仅在异常路径被调用；正常流程由确定性编排驱动。
 - 每轮只允许选择一个动作：调用一个只读工具，或给出最终结论。
 - submit_expense 不进入 Agent 的可选工具集：Agent 只能提出 proposed_actions，
-  真正的 ERP 写入由编排层在 Verifier 通过且获得批准后经由 Action Gateway 执行（ADR-003）。
+  真正的 ERP 写入由编排层在 Verifier 通过且获得批准后经由 Action Gateway 执行。
 - 预算耗尽、校验失败、工具越权都不会静默通过，一律降级为 escalate。
 """
 
@@ -62,7 +62,7 @@ class DecisionAgentRuntime:
         validation_retries = 0
 
         for step in range(1, self.settings.agent_max_steps + 1):
-            # 预算耗尽 → 转人工（文档 §10.4）
+            # 预算耗尽 → 转人工
             if budget["tool_calls"] <= 0:
                 return AgentRunResult(
                     decision=self._escalate("agent_budget_exhausted", state),
@@ -89,7 +89,7 @@ class DecisionAgentRuntime:
                 model_record=action.call,
             )
 
-            # 最终结论：先校验 Schema，再返回（文档 §10.3 validate_decision）
+            # 最终结论：先校验 Schema，再返回
             if action.type == "final":
                 try:
                     decision = DecisionPayload.model_validate(action.payload or {})
@@ -111,7 +111,7 @@ class DecisionAgentRuntime:
                         )
                     continue
 
-            # 工具调用：越权直接判定违规（文档 §10.3）
+            # 工具调用：越权直接判定违规
             if not action.tool_name or action.tool_name not in state.allowed_tools:
                 raise PolicyViolation(
                     f"agent attempted to call '{action.tool_name}' which is not allowed"
@@ -196,7 +196,7 @@ class DecisionAgentRuntime:
 
     @staticmethod
     def _sanitize_decision(decision: DecisionPayload, state: AgentState) -> DecisionPayload:
-        """确保引用的证据真实存在（防止模型编造 evidence_id，文档 §8.4）。"""
+        """确保引用的证据真实存在（防止模型编造 evidence_id）。"""
         valid_ids = {str(e.get("evidence_id")) for e in state.candidate_evidence if e.get("evidence_id")}
         kept = [e for e in decision.evidence_ids if e in valid_ids]
         if len(kept) != len(decision.evidence_ids):
@@ -204,7 +204,7 @@ class DecisionAgentRuntime:
         return decision
 
     def _escalate(self, reason: str, state: AgentState) -> DecisionPayload:
-        """兜底结论：转人工，绝不静默通过（文档 §10.6 原则 4）。"""
+        """兜底结论：转人工，绝不静默通过。"""
         reasons = {
             "agent_budget_exhausted": "Agent 工具预算耗尽，未能形成确定结论",
             "decision_schema_invalid": "Agent 输出不符合 Decision Schema，无法采信",

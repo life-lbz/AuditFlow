@@ -1,4 +1,4 @@
-"""规则：供应商风险校验（文档 §9.1 vendor_check）。"""
+"""规则：供应商风险校验（vendor_check）。"""
 
 from __future__ import annotations
 

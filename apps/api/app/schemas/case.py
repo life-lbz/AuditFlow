@@ -82,6 +82,30 @@ class ApprovalOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ApprovalStepOut(BaseModel):
+    """审批链单步（多级审批展示使用）。"""
+
+    id: str
+    step_no: int
+    required_role: str
+    required_role_label: str = ""
+    department_id: str | None = None
+    assignee_id: str | None = None
+    assignee_name: str = ""
+    status: str
+    status_label: str = ""
+    action: str | None = None
+    comment: str = ""
+    approver_id: str | None = None
+    approver_name: str = ""
+    case_version: int = 1
+    submission_round: int = 1
+    created_at: datetime | None = None
+    acted_at: datetime | None = None
+    due_at: datetime | None = None
+    escalated_at: datetime | None = None
+
+
 class FieldRevise(BaseModel):
     """关键字段人工修订请求。"""
 
@@ -127,7 +151,7 @@ class RunResponse(BaseModel):
 
 
 class CaseDetail(CaseOut):
-    """案件详情聚合（文档 §15.2）。"""
+    """案件详情聚合。"""
 
     documents: list[dict[str, Any]] = []
     extracted_fields: dict[str, Any] = {}
@@ -136,6 +160,7 @@ class CaseDetail(CaseOut):
     checks: list[dict[str, Any]] = []
     decision: dict[str, Any] | None = None
     approvals: list[dict[str, Any]] = []
+    approval_steps: list[dict[str, Any]] = []
     erp_transaction: dict[str, Any] | None = None
     execution_task: dict[str, Any] | None = None
     field_revisions: list[dict[str, Any]] = []
@@ -152,6 +177,7 @@ class StatusInfo(BaseModel):
 __all__ = [
     "ApprovalCreate",
     "ApprovalOut",
+    "ApprovalStepOut",
     "CaseCreate",
     "CaseDetail",
     "CaseOut",

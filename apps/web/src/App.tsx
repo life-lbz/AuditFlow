@@ -9,6 +9,7 @@ import { Loading } from './components/Loading';
 const CaseCreate = lazy(() => import('./pages/CaseCreate').then(({ CaseCreate }) => ({ default: CaseCreate })));
 const CaseDetailPage = lazy(() => import('./pages/CaseDetail').then(({ CaseDetailPage }) => ({ default: CaseDetailPage })));
 const Review = lazy(() => import('./pages/Review').then(({ Review }) => ({ default: Review })));
+const Members = lazy(() => import('./pages/Members').then(({ Members }) => ({ default: Members })));
 const TracePage = lazy(() => import('./pages/TracePage').then(({ TracePage }) => ({ default: TracePage })));
 const EvalPanel = lazy(() => import('./pages/EvalPanel').then(({ EvalPanel }) => ({ default: EvalPanel })));
 
@@ -42,6 +43,7 @@ export function App() {
             <Route path="/cases/:id" element={<CaseDetailPage />} />
             <Route path="/cases/:id/trace" element={<TracePage />} />
             <Route path="/review" element={<Review />} />
+            <Route path="/admin/users" element={<Members />} />
             <Route path="/eval" element={<EvalPanel />} />
             <Route path="*" element={<NotFound />} />
           </Route>

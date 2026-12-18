@@ -1,6 +1,6 @@
-"""RBAC 权限矩阵（文档 §20.6）。
+"""RBAC 权限矩阵。
 
-Action Gateway 使用服务级权限，不暴露给 Agent 直接调用（ADR-003）。
+Action Gateway 使用服务级权限，不暴露给 Agent 直接调用。
 """
 
 from __future__ import annotations
@@ -10,7 +10,10 @@ import enum
 
 class Role(str, enum.Enum):
     EMPLOYEE = "employee"
-    REVIEWER = "reviewer"
+    MANAGER = "manager"  # 部门主管：审批本部门员工单据，不参与财务终审
+    REVIEWER = "reviewer"  # 财务复核
+    EXEC = "exec"  # 分管副总：1 万至 5 万区间的大额审批
+    CHAIRMAN = "chairman"  # 总经理：5 万以上大额审批
     ADMIN = "admin"
     ACTION_GATEWAY = "action_gateway"  # 服务级身份
 
@@ -37,6 +40,15 @@ _PERMISSION_MATRIX: dict[tuple[Role, Action], bool] = {
     (Role.EMPLOYEE, Action.SUBMIT_ERP): False,
     (Role.EMPLOYEE, Action.VIEW_TRACE): True,      # 仅自己的只读视图
 
+    (Role.MANAGER, Action.CREATE_CASE): True,    # 主管本人也会报销
+    (Role.MANAGER, Action.VIEW_OWN_CASE): True,
+    (Role.MANAGER, Action.VIEW_PENDING_CASES): True,
+    (Role.MANAGER, Action.MODIFY_FIELDS): True,
+    (Role.MANAGER, Action.APPROVE_REJECT): True,
+    (Role.MANAGER, Action.MANAGE_POLICIES): False,
+    (Role.MANAGER, Action.SUBMIT_ERP): False,
+    (Role.MANAGER, Action.VIEW_TRACE): True,
+
     (Role.REVIEWER, Action.CREATE_CASE): False,
     (Role.REVIEWER, Action.VIEW_OWN_CASE): False,
     (Role.REVIEWER, Action.VIEW_PENDING_CASES): True,
@@ -45,6 +57,25 @@ _PERMISSION_MATRIX: dict[tuple[Role, Action], bool] = {
     (Role.REVIEWER, Action.MANAGE_POLICIES): False,
     (Role.REVIEWER, Action.SUBMIT_ERP): False,
     (Role.REVIEWER, Action.VIEW_TRACE): True,
+
+    # 分管副总与总经理：只参与审批与查看，不建单、不改材料、不配置成员
+    (Role.EXEC, Action.CREATE_CASE): False,
+    (Role.EXEC, Action.VIEW_OWN_CASE): False,
+    (Role.EXEC, Action.VIEW_PENDING_CASES): True,
+    (Role.EXEC, Action.MODIFY_FIELDS): False,
+    (Role.EXEC, Action.APPROVE_REJECT): True,
+    (Role.EXEC, Action.MANAGE_POLICIES): False,
+    (Role.EXEC, Action.SUBMIT_ERP): False,
+    (Role.EXEC, Action.VIEW_TRACE): True,
+
+    (Role.CHAIRMAN, Action.CREATE_CASE): False,
+    (Role.CHAIRMAN, Action.VIEW_OWN_CASE): False,
+    (Role.CHAIRMAN, Action.VIEW_PENDING_CASES): True,
+    (Role.CHAIRMAN, Action.MODIFY_FIELDS): False,
+    (Role.CHAIRMAN, Action.APPROVE_REJECT): True,
+    (Role.CHAIRMAN, Action.MANAGE_POLICIES): False,
+    (Role.CHAIRMAN, Action.SUBMIT_ERP): False,
+    (Role.CHAIRMAN, Action.VIEW_TRACE): True,
 
     (Role.ADMIN, Action.CREATE_CASE): False,
     (Role.ADMIN, Action.VIEW_OWN_CASE): True,

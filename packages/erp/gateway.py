@@ -1,4 +1,4 @@
-"""Action Gateway：所有 ERP 副作用的唯一入口（文档 §11.3、§ADR-003）。
+"""Action Gateway：所有 ERP 副作用的唯一入口。
 
 强制约束：
 1. Verifier 已通过。
@@ -53,7 +53,7 @@ class GatewayOutcome:
 
 
 def compute_idempotency_key(case_id: str, action: str, payload: dict[str, Any]) -> str:
-    """idempotency_key = sha256(case_id + action + canonical_payload)（文档 §11.3）。"""
+    """idempotency_key = sha256(case_id + action + canonical_payload)。"""
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     raw = f"{case_id}|{action}|{canonical}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -154,7 +154,7 @@ class ActionGateway:
                     message="幂等键已存在且已确认，跳过重复提交",
                 )
             if existing.erp_id:
-                # 上次提交结果不明（如超时）→ 只查不写（文档 §14.3）
+                # 上次提交结果不明（如超时）→ 只查不写
                 return await self._verify_existing(case, existing, payload, trace_id)
 
         payload_hash = hashlib.sha256(
@@ -226,7 +226,7 @@ class ActionGateway:
             except ErpClientError as exc:
                 if exc.uncertain:
                     return await self._verify_existing(case, txn, payload, trace_id)
-                # 提交失败但单据已创建 → 记录补偿动作（文档 §11.3-7）
+                # 提交失败但单据已创建 → 记录补偿动作
                 txn.status = "failed"
                 txn.result_json = {**(txn.result_json or {}), "submit_error": str(exc)}
                 await self.session.flush()
@@ -279,7 +279,7 @@ class ActionGateway:
         payload: dict[str, Any],
         trace_id: str | None,
     ) -> GatewayOutcome:
-        """查询 ERP 真实状态并做字段级比对（文档 §14.4）。"""
+        """查询 ERP 真实状态并做字段级比对。"""
         erp_id = txn.erp_id
         if not erp_id:
             txn.status = "failed"

@@ -1,4 +1,4 @@
-"""单据字段规范（文档 §7.2：各文档类型必需字段）。"""
+"""单据字段规范：各文档类型必需字段。"""
 
 from __future__ import annotations
 
@@ -14,10 +14,33 @@ REQUIRED_FIELDS: dict[DocumentType, tuple[str, ...]] = {
     DocumentType.UNKNOWN: (),
 }
 
+# 抽取建议字段：不强制存在，但会随提示传给模型，提升人数、晚数等额度分母字段的召回
+EXTRACTION_HINTS: dict[DocumentType, tuple[str, ...]] = {
+    DocumentType.INVOICE: (
+        "title",
+        "tax_no",
+        "tax_amount",
+        "category",
+        "nights",
+        "attendees",
+        "trip_start",
+        "trip_end",
+        "subsidy",
+        "local_transport",
+        "approved_at",
+    ),
+    DocumentType.RECEIPT: ("invoice_no", "attendees"),
+    DocumentType.APPROVAL_EMAIL: ("approved_at", "trip_start", "trip_end", "amount"),
+    DocumentType.BANK_STATEMENT: ("transaction_no",),
+    DocumentType.POLICY_PDF: (),
+    DocumentType.UNKNOWN: (),
+}
+
 # 字段中文名（用于面向前端与员工的说明文案）
 FIELD_LABELS: dict[str, str] = {
     "invoice_no": "发票号",
-    "amount": "金额",
+    "amount": "价税合计",
+    "tax_amount": "税额",
     "date": "日期",
     "vendor": "供应商",
     "tax_no": "税号",
@@ -34,7 +57,7 @@ FIELD_LABELS: dict[str, str] = {
     "reason": "事由",
 }
 
-# 案件类型 -> 期望的必备文档类型（用于缺材料判断，文档 §2.1 + 附录 C.3）
+# 案件类型 -> 期望的必备文档类型（用于缺材料判断）
 REQUIRED_DOCUMENTS: dict[str, tuple[DocumentType, ...]] = {
     # 差旅：发票 + 出差审批邮件 + 银行流水（缺流水应走 need_info）
     "travel": (DocumentType.INVOICE, DocumentType.APPROVAL_EMAIL, DocumentType.BANK_STATEMENT),
@@ -51,7 +74,7 @@ DOCUMENT_TYPE_LABELS: dict[str, str] = {
     DocumentType.UNKNOWN.value: "未知类型",
 }
 
-# 文件名/内容关键词 -> 类型（类型识别规则，文档 §7.1）
+# 文件名/内容关键词 -> 类型（类型识别规则）
 _TYPE_KEYWORDS: tuple[tuple[DocumentType, tuple[str, ...]], ...] = (
     (DocumentType.BANK_STATEMENT, ("bank", "流水", "账户明细", "对账")),
     (DocumentType.APPROVAL_EMAIL, ("email", "mail", "审批", "邮件")),

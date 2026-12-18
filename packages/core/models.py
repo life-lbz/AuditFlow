@@ -1,4 +1,4 @@
-"""AuditFlow 核心数据模型（SQLAlchemy 2.0 异步，对应开发文档 §6.1）。"""
+"""AuditFlow 核心数据模型（SQLAlchemy 2.0 异步）。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,28 @@ from datetime import datetime, timezone
 
 from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
+
+try:  # PostgreSQL 下使用 pgvector 原生向量类型
+    from pgvector.sqlalchemy import Vector
+except ImportError:  # 未安装扩展时退化为 JSON，保证 SQLite 测试可运行
+    Vector = None  # type: ignore[assignment]
+
+# bge-m3 输出 1024 维；更换向量模型时需要同步调整迁移中的列宽
+EMBEDDING_DIM = 1024
+
+
+class EmbeddingVector(TypeDecorator):
+    """向量列：PostgreSQL 使用 pgvector 的 vector 类型，其他方言退化为 JSON。"""
+
+    impl = JSON
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):  # noqa: ANN001 - SQLAlchemy 方言对象
+        if dialect.name == "postgresql" and Vector is not None:
+            return dialect.type_descriptor(Vector(EMBEDDING_DIM))
+        return dialect.type_descriptor(JSON())
+
 
 
 def utcnow() -> datetime:
@@ -18,7 +40,7 @@ class Base(DeclarativeBase):
 
 
 class CaseStatus(str, enum.Enum):
-    """案件状态（文档 §5.1，共 14 个状态）。"""
+    """案件状态（共 14 个状态）。"""
 
     CREATED = "CREATED"
     INGESTED = "INGESTED"
@@ -34,7 +56,7 @@ class CaseStatus(str, enum.Enum):
     ESCALATED = "ESCALATED"
     FAILED = "FAILED"
     ROLLED_BACK = "ROLLED_BACK"
-    # 驳回终结态：方案 §2.2 决策 reject 与 §13.3 审批「驳回」需要落地状态，
+    # 驳回终结态：决策 reject 与审批「驳回」需要落地状态，
     # 原 14 状态表中缺失，这里补齐以保证流程闭环（不产生 ERP 副作用）。
     REJECTED = "REJECTED"
 
@@ -55,7 +77,12 @@ class Case(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(32), default=CaseStatus.CREATED.value, index=True)
     risk_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    # 乐观锁版本号（文档 §5.6：防止两个 Worker 同时推进同一案件）
+    # 员工职级与城市档位快照（住宿分档、每日合计校验使用）
+    employee_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    city_tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # 提交时的部门快照：审批路由据此匹配部门主管，员工调岗后历史单据仍按当时组织处理
+    department_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 乐观锁版本号（防止两个 Worker 同时推进同一案件）
     state_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # 材料/字段内容版本：上传新材料或人工修订字段后递增，审批必须绑定该版本
     content_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -151,7 +178,7 @@ class FieldRevision(Base):
 
 
 class Evidence(Base):
-    """证据（文档 §6.2：结论必须绑定证据）。"""
+    """证据（结论必须绑定证据）。"""
 
     __tablename__ = "evidence"
 
@@ -168,7 +195,7 @@ class Evidence(Base):
 
 
 class PolicyChunk(Base):
-    """制度切片（embedding 列暂以 JSON 占位，接入 pgvector 后迁移为 vector 类型）。"""
+    """制度切片：embedding 保留 JSON 兼容，embedding_vec 供 pgvector 索引检索。"""
 
     __tablename__ = "policy_chunks"
 
@@ -178,6 +205,8 @@ class PolicyChunk(Base):
     section: Mapped[str] = mapped_column(String(64), default="")
     content: Mapped[str] = mapped_column(Text)
     embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # pgvector 列（PostgreSQL），SQLite 下自动退化为 JSON；用于 HNSW 近邻检索
+    embedding_vec: Mapped[list | None] = mapped_column(EmbeddingVector, nullable=True)
     effective_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     expiry_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
     # 适用范围：报销类型与部门（空表示通用）；业务日期 + 适用范围共同决定条款是否可用
@@ -187,7 +216,7 @@ class PolicyChunk(Base):
 
 
 class Check(Base):
-    """规则检查结果（文档 §9.2）。"""
+    """规则检查结果。"""
 
     __tablename__ = "checks"
 
@@ -255,7 +284,7 @@ class ToolCall(Base):
 
 
 class TraceEvent(Base):
-    """Trace 事件（文档 §18.4 字段规范）。"""
+    """Trace 事件。"""
 
     __tablename__ = "trace_events"
 
@@ -280,7 +309,7 @@ class TraceEvent(Base):
 
 
 class ErpTransaction(Base):
-    """ERP 事务（幂等键唯一约束，文档 §11.3）。"""
+    """ERP 事务（幂等键唯一约束）。"""
 
     __tablename__ = "erp_transactions"
 
@@ -322,6 +351,79 @@ class ExecutionTask(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class Department(Base):
+    """部门（组织关系的最小模型：支持上下级与部门主管）。"""
+
+    __tablename__ = "departments"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    parent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 部门主管（users.id），审批链第一级按此人路由
+    manager_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    active: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class User(Base):
+    """账号与组织归属。
+
+    角色以数据库为准：管理员调整角色、停用账号后，旧 Token 立即按新状态生效。
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(64), default="")
+    email: Mapped[str] = mapped_column(String(128), default="")
+    password_hash: Mapped[str] = mapped_column(String(256), default="")
+    # employee / manager / reviewer / admin
+    role: Mapped[str] = mapped_column(String(16), default="employee", index=True)
+    department_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 直属主管（users.id），为空时审批链退化为财务单步
+    manager_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 职级（employee / manager / director / vp）与城市档位（tier1 / other），用于住宿与差旅分档
+    level: Mapped[str] = mapped_column(String(16), default="employee")
+    city_tier: Mapped[str] = mapped_column(String(16), default="other")
+    active: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ApprovalStep(Base):
+    """多级审批步骤（一次送审一轮审批链）。
+
+    非最终步骤批准后案件仍停留在 WAITING_APPROVAL，仅最终步骤批准才触发入账。
+    """
+
+    __tablename__ = "approval_steps"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), index=True)
+    step_no: Mapped[int] = mapped_column(Integer, default=1)
+    # manager / reviewer / admin
+    required_role: Mapped[str] = mapped_column(String(16))
+    department_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 指定处理人；为空表示按角色（+部门）匹配任意合格审批人
+    assignee_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # pending / approved / rejected / skipped
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    action: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    comment: Mapped[str] = mapped_column(Text, default="")
+    approver_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approver_name: Mapped[str] = mapped_column(String(64), default="")
+    case_version: Mapped[int] = mapped_column(Integer, default=1)
+    submission_round: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # 应完成时间与超时升级时间（按工作日计算，由审批路由写入）
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class EvalCase(Base):

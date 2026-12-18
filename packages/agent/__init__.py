@@ -1,4 +1,4 @@
-"""Decision Agent（文档 §10，单 Agent + 确定性编排）。"""
+"""Decision Agent（单 Agent + 确定性编排）。"""
 
 from .prompts import (
     DECISION_SYSTEM_PROMPT,

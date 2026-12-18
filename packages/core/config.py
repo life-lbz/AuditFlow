@@ -1,4 +1,4 @@
-"""AuditFlow 统一配置（文档 §26.2：配置通过环境变量注入，不提交密钥）。"""
+"""AuditFlow 统一配置（配置通过环境变量注入，不提交密钥）。"""
 
 from __future__ import annotations
 
@@ -72,6 +72,24 @@ class Settings(BaseSettings):
     auth_mode: str = "dev"
     auth_secret: str = DEFAULT_AUTH_SECRET
     auth_token_ttl_secs: int = 3600
+    # ---- 审批组织与多级阈值 ----
+    # 金额超过财务阈值时在部门主管之后增加财务复核；超过管理员阈值时再增加管理员终审
+    approval_finance_threshold: float = 1000.0
+    approval_admin_threshold: float = 5000.0
+    # 审批矩阵（JSON 数组）：按金额档位指定审批角色序列；为空时使用内置默认矩阵
+    # 元素形如 {"max": 10000, "steps": ["manager", "reviewer"]}
+    approval_matrix_json: str = ""
+    # 审批时效（工作日）：步骤应完成时限与超时升级时限
+    approval_due_workdays: float = 2.0
+    approval_escalate_workdays: float = 3.0
+
+    # ---- 制度参数（规则判定使用，可按公司制度调整）----
+    # 发票抬头允许的公司全称；为空时只拦截个人抬头与空白抬头
+    company_title: str = "星海科技有限公司"
+    # 费用发生后允许报销的天数；0 表示不校验（测试与历史数据可关闭）
+    submission_time_limit_days: int = 90
+    # 拆单识别窗口（天）与单笔低于审批阈值时的合计判断
+    split_window_days: int = 30
     # 非空时 /metrics 需要 Authorization: Bearer <METRICS_TOKEN>
     metrics_token: str = ""
 
@@ -96,7 +114,7 @@ class Settings(BaseSettings):
     # ---- 健康检查 ----
     readiness_timeout_secs: float = 3.0
 
-    # ---- 模型网关（文档 §17）----
+    # ---- 模型网关 ----
     # stub：本地确定性实现，全流程可跑通；openai_compatible：AutoDL/vLLM 等 OpenAI 兼容服务
     model_provider: str = "stub"
     model_api_key: str = ""
@@ -111,24 +129,24 @@ class Settings(BaseSettings):
     model_timeout_secs: float = 30.0
     model_max_retries: int = 2
 
-    # ---- Agent 预算（文档 §10.4）----
+    # ---- Agent 预算 ----
     agent_max_tool_calls: int = 8
     agent_max_replans: int = 1
     agent_retries_per_tool: int = 2
     agent_max_steps: int = 12
 
-    # ---- 超时（文档 §21.2，单位秒）----
+    # ---- 超时（单位秒）----
     ocr_timeout_secs: float = 60.0
     tool_timeout_secs: float = 10.0
     case_timeout_secs: float = 90.0
 
-    # ---- 检索参数（文档 §8.3）----
+    # ---- 检索参数 ----
     retrieval_keyword_k: int = 10
     retrieval_vector_k: int = 10
     retrieval_fusion_k: int = 12
     retrieval_rerank_k: int = 5
 
-    # ---- 风险阈值（文档 §2.3）----
+    # ---- 风险阈值 ----
     risk_low_threshold: float = 0.30
     risk_high_threshold: float = 0.60
 

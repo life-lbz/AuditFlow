@@ -1,4 +1,4 @@
-"""工具实现集合（文档 §11.1 全部 8 个工具）。"""
+"""工具实现集合（全部 8 个工具）。"""
 
 from .check_duplicate import CheckDuplicate
 from .extract_document import ExtractDocument

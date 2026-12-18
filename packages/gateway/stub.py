@@ -38,6 +38,10 @@ from .base import (
 _AMOUNT_RE = re.compile(
     r"(?:金额|合计金额|价税合计|总额|小写|实付|实收)\s*[:：]?\s*(?:¥|￥|RMB)?\s*([0-9][0-9,]*\.?[0-9]{0,2})"
 )
+# 报销口径统一按价税合计（含税总额）：票面同时出现金额与价税合计时优先取后者
+_TOTAL_AMOUNT_RE = re.compile(
+    r"(?:价税合计|合计金额|总额|小写|实付|实收)\s*[:：]?\s*(?:¥|￥|RMB)?\s*([0-9][0-9,]*\.?[0-9]{0,2})"
+)
 _AMOUNT_LOOSE_RE = re.compile(r"(?:¥|￥)\s*([0-9][0-9,]*\.?[0-9]{0,2})")
 _DATE_RE = re.compile(r"(20\d{2}[-/年]\d{1,2}[-/月]\d{1,2}日?)")
 _DATETIME_RE = re.compile(r"(20\d{2}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}(?::\d{2})?)")
@@ -58,7 +62,7 @@ _TRIP_END_RE = re.compile(r"出差结束日期\s*[:：]?\s*(20\d{2}[-/年]\d{1,2
 
 # 字段 → 定位用正则：抽取后据此回查命中的原始文本区间，换算像素 bbox
 _LOCATORS: dict[str, tuple[re.Pattern[str], ...]] = {
-    "amount": (_AMOUNT_RE, _AMOUNT_LOOSE_RE),
+    "amount": (_TOTAL_AMOUNT_RE, _AMOUNT_RE, _AMOUNT_LOOSE_RE),
     "date": (_DATE_RE, _DATETIME_RE),
     "invoice_no": (_INVOICE_NO_RE,),
     "vendor": (_VENDOR_RE,),
@@ -97,10 +101,10 @@ def _locate_span(text: str, field_name: str, value: Any) -> tuple[int, int] | No
     return None
 
 
-# OCR 退化标记：合成数据在退化样本中注入，stub 据此下调置信度（文档 §7.4 双重校验思想）
+# OCR 退化标记：合成数据在退化样本中注入，stub 据此下调置信度（双重校验思想）
 _DEGRADE_MARKERS = ("[OCR_LOW_QUALITY]", "[BLUR]", "[PARTIAL]")
 
-# 各文档类型必需字段（文档 §7.2）
+# 各文档类型必需字段
 REQUIRED_FIELDS: dict[DocumentType, tuple[str, ...]] = {
     DocumentType.INVOICE: ("invoice_no", "amount", "date", "vendor"),
     DocumentType.RECEIPT: ("amount", "date", "merchant"),
@@ -213,7 +217,7 @@ class StubModelGateway(ModelGateway):
     def _extract_common_billing(
         self, text: str, fields: dict[str, ExtractionField], doc_type: DocumentType
     ) -> None:
-        amount = _AMOUNT_RE.search(text)
+        amount = _TOTAL_AMOUNT_RE.search(text) or _AMOUNT_RE.search(text)
         if amount:
             val = _to_float(amount.group(1))
             if val is not None:
@@ -451,7 +455,7 @@ class StubModelGateway(ModelGateway):
             )
 
         # 8) 全部通过且证据充足 -> approve
-        # 注意：低置信度字段不得直接自动通过（文档 §7.4），因此降级为 medium 风险
+        # 注意：低置信度字段不得直接自动通过，因此降级为 medium 风险
         if not failed_checks and evidence:
             approve_risk = "medium" if min_conf < 0.7 else "low"
             summary = "材料完整、规则全部通过，且制度条款可引用，建议通过。"
@@ -593,7 +597,7 @@ class StubModelGateway(ModelGateway):
         failed_checks: list[str] = []
         reasons: list[str] = []
 
-        # 结论必须引用证据（文档 §12.1 第二层：结论是否被证据支持）
+        # 结论必须引用证据（模型层验证：结论是否被证据支持）
         if not decision.get("evidence_ids"):
             failed_checks.append("evidence_coverage")
             reasons.append("结论未引用任何证据")

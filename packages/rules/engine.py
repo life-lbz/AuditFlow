@@ -1,6 +1,6 @@
-"""确定性规则引擎（文档 §9）。
+"""确定性规则引擎。
 
-原则（文档 §9.3）：
+原则：
 - 金额、税额、日期、重复检查必须由代码计算，不得由模型推断。
 - 规则失败不一定直接拒绝，但必须提升风险等级。
 - 规则结果必须进入 Verifier。
@@ -54,6 +54,9 @@ class RuleContext:
 
     case_id: str
     employee_id: str = ""
+    # 员工职级与城市档位（住宿分档、差旅日合计校验）
+    employee_level: str = "employee"
+    city_tier: str = "other"
     category: str = ""
     amount: float = 0.0
     description: str = ""
@@ -70,6 +73,10 @@ class RuleContext:
     vendor_whitelist: list[str] = field(default_factory=list)
     vendor_blacklist: list[str] = field(default_factory=list)
     today: date = field(default_factory=date.today)
+    # 制度参数：报销时限（天，0 表示不校验）、拆单窗口（天）、发票抬头公司全称
+    submission_limit_days: int = 90
+    split_window_days: int = 30
+    company_title: str = ""
 
     def field_doc(self, doc_type: str) -> dict[str, Any]:
         """取指定文档类型的字段集。"""
@@ -83,7 +90,7 @@ class RuleContext:
 
 @dataclass
 class RuleResult:
-    """单条规则结果（文档 §9.2）。"""
+    """单条规则结果。"""
 
     rule_name: str
     status: RuleStatus
@@ -159,7 +166,7 @@ class Rule(ABC):
 
 
 # ---------------------------------------------------------------------------
-# 风险评分（文档 §2.3）
+# 风险评分
 # ---------------------------------------------------------------------------
 
 RISK_WEIGHTS = {
@@ -189,7 +196,7 @@ def assess_risk(
     low_threshold: float = 0.30,
     high_threshold: float = 0.60,
 ) -> RiskAssessment:
-    """可解释的风险评分（文档 §2.3 初始公式）。
+    """可解释的风险评分。
 
     各分量均由规则结果与确定性信号推导，便于在评测集上校准权重。
     """
@@ -231,7 +238,7 @@ def assess_risk(
     }
     score = sum(RISK_WEIGHTS[k] * v for k, v in components.items())
 
-    # 高风险规则失败直接抬到 high（文档 §9.3：规则失败必须提升风险等级）
+    # 高风险规则失败直接抬到 high（规则失败必须提升风险等级）
     has_high = any(r.severity == Severity.HIGH for r in results if r.failed)
     if has_high:
         score = max(score, high_threshold)
@@ -277,7 +284,7 @@ class RuleRunResult:
 
 
 class RuleEngine:
-    """按固定顺序执行全部规则（规则执行不重试，文档 §21.1）。"""
+    """按固定顺序执行全部规则（规则执行不重试）。"""
 
     def __init__(self, rules: list[Rule] | None = None) -> None:
         self.rules = rules if rules is not None else default_rules()
@@ -309,7 +316,7 @@ class RuleEngine:
         case_version: int = 1,
         submission_round: int = 1,
     ) -> RuleRunResult:
-        """执行规则并把每条结果写入 checks 表与 Trace（文档 §9.3）。"""
+        """执行规则并把每条结果写入 checks 表与 Trace。"""
         outcome = await self.run(ctx)
         for r in outcome.results:
             session.add(
@@ -348,7 +355,7 @@ class RuleEngine:
 
 
 def default_rules() -> list[Rule]:
-    """默认规则集（文档 §9.1 全部 8 条）。"""
+    """默认规则集。"""
     from .rules.amount_matches_bank import AmountMatchesBank
     from .rules.amount_matches_receipt import AmountMatchesReceipt
     from .rules.approval_required import ApprovalRequired
@@ -356,6 +363,8 @@ def default_rules() -> list[Rule]:
     from .rules.date_in_range import DateInRange
     from .rules.duplicate_invoice import DuplicateInvoice
     from .rules.invoice_required_fields import InvoiceRequiredFields
+    from .rules.split_order_detection import SplitOrderDetection
+    from .rules.submission_timeliness import SubmissionTimeliness
     from .rules.vendor_check import VendorCheck
 
     return [
@@ -364,9 +373,11 @@ def default_rules() -> list[Rule]:
         AmountMatchesBank(),
         DateInRange(),
         DuplicateInvoice(),
+        SplitOrderDetection(),
         CategoryLimit(),
         VendorCheck(),
         ApprovalRequired(),
+        SubmissionTimeliness(),
     ]
 
 

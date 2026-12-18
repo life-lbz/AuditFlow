@@ -1,4 +1,4 @@
-"""文档解析与抽取（文档 §7）。"""
+"""文档解析与抽取。"""
 
 from .extractor import CaseFields, extract_document, load_case_fields
 from .ocr import OcrBackend, OcrResult, RemoteVlmOcr, SidecarOcr, TextLayerOcr, get_ocr_backend

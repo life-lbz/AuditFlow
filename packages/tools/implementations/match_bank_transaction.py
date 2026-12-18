@@ -1,4 +1,4 @@
-"""只读工具：匹配银行流水（文档 §11.1 match_bank_transaction）。"""
+"""只读工具：匹配银行流水（match_bank_transaction）。"""
 
 from __future__ import annotations
 

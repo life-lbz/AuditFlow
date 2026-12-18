@@ -1,4 +1,4 @@
-"""提示词模板（文档 §10.6、附录 B、§8.5 注入防护）。"""
+"""提示词模板（含提示词注入防护）。"""
 
 from .system import (
     DECISION_SYSTEM_PROMPT,

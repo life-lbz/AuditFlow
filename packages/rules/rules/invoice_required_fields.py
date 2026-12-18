@@ -1,6 +1,8 @@
-"""规则：发票必需字段完整性（文档 §9.1 invoice_required_fields）。"""
+"""规则：发票必需字段完整性（invoice_required_fields）。"""
 
 from __future__ import annotations
+
+import re
 
 from ..engine import Rule, RuleContext, RuleResult, Severity
 from ..schema_fields import FIELD_LABELS, INVOICE_REQUIRED
@@ -32,6 +34,30 @@ class InvoiceRequiredFields(Rule):
                 invoice_document_id=ctx.document_ids.get("invoice"),
             )
 
+        # 抬头与税号内容校验：个人抬头、非法税号不得报销
+        title = str(invoice_fields.get("title") or "").strip()
+        if "个人" in title:
+            return self.failed(
+                "发票抬头为个人，不符合制度规定的公司抬头要求",
+                severity=Severity.HIGH,
+                evidence_ids=evidence,
+                title=title,
+            )
+        tax_no = str(invoice_fields.get("tax_no") or "").strip()
+        normalized_tax = re.sub(r"[^0-9A-Za-z]", "", tax_no).upper()
+        if tax_no and len(normalized_tax) not in {15, 18, 20}:
+            return self.failed(
+                f"发票税号格式不正确（{tax_no}），应为 15/18/20 位统一社会信用代码",
+                severity=Severity.HIGH,
+                evidence_ids=evidence,
+                tax_no=tax_no,
+            )
+
+        company = (ctx.company_title or "").strip()
+        title_matches_company = bool(company) and (
+            company in title or title in company
+        )
+
         # 金额必须为正数且可解析
         from ..engine import as_float
 
@@ -44,9 +70,13 @@ class InvoiceRequiredFields(Rule):
                 missing_fields=["amount"],
             )
 
+        message = "发票必需字段完整"
+        if company and title and not title_matches_company:
+            message += f"；抬头「{title}」与公司全称「{company}」不一致，请人工确认"
         return self.passed(
-            "发票必需字段完整",
+            message,
             evidence_ids=evidence,
             fields={k: invoice_fields.get(k) for k in INVOICE_REQUIRED},
             amount=amount,
+            title_matches_company=title_matches_company,
         )

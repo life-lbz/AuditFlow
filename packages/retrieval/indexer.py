@@ -1,7 +1,7 @@
-"""制度入库（文档 §8.1 / §8.2）。
+"""制度入库。
 
 流程：制度文本 → 版本识别 → 章节切分 → 元数据标注 → embedding → 入库。
-过期版本保留但默认不参与检索（文档 §8.2）。
+过期版本保留但默认不参与检索。
 """
 
 from __future__ import annotations
@@ -123,6 +123,8 @@ async def index_policy(
                 section=section.section,
                 content=content,
                 embedding=vector,
+                # PostgreSQL 下同时写入 pgvector 列，供索引近邻检索；SQLite 下该列退化为 JSON
+                embedding_vec=vector,
                 effective_date=policy.effective_date,
                 expiry_date=policy.expiry_date,
                 category=policy.category,

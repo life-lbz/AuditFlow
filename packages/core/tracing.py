@@ -1,4 +1,4 @@
-"""Trace 写入工具（文档 §18：所有关键动作可追踪、可回放）。"""
+"""Trace 写入工具：所有关键动作可追踪、可回放。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import TraceEvent
 
-# 事件类型常量（文档 §18.1）
+# 事件类型常量
 EVENT_CASE_CREATED = "case_created"
 EVENT_DOCUMENT_UPLOADED = "document_uploaded"
 EVENT_DOCUMENT_EXTRACTED = "document_extracted"
@@ -50,7 +50,7 @@ async def emit_trace(
 ) -> TraceEvent:
     """写入一条 Trace 事件。
 
-    model_record 为 gateway.base.ModelCallRecord 时，自动展开模型调用字段（文档 §17.2）。
+    model_record 为 gateway.base.ModelCallRecord 时，自动展开模型调用字段。
     """
     model_fields: dict[str, Any] = {}
     if model_record is not None:
@@ -89,7 +89,7 @@ async def list_trace(
     session: AsyncSession,
     case_id: str,
 ) -> list[TraceEvent]:
-    """按时间顺序返回案件的全部 Trace 事件（文档 §18.2：可以按顺序重放整个案件）。"""
+    """按时间顺序返回案件的全部 Trace 事件（可以按顺序重放整个案件）。"""
     from sqlalchemy import select
 
     result = await session.execute(

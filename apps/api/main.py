@@ -1,4 +1,4 @@
-"""AuditFlow API 服务入口（文档 §4、§15、§26）。
+"""AuditFlow API 服务入口。
 
 挂载的能力：
 - 案件：创建 / 列表 / 详情 / 上传文档 / 运行 / 重试 / 轨迹 / 回放
@@ -33,7 +33,7 @@ from packages.core.storage import get_storage
 from packages.core.tracing import new_id
 from packages.documents.parser import DocumentParseError
 
-from .app.routers import approvals, cases, eval as eval_router, policies, system
+from .app.routers import admin, approvals, auth as auth_router, cases, eval as eval_router, policies, system
 
 logger = logging.getLogger("auditflow.api")
 
@@ -208,6 +208,8 @@ def create_app() -> FastAPI:
             response.headers.setdefault(key, value)
         return response
 
+    app.include_router(auth_router.router)
+    app.include_router(admin.router)
     app.include_router(cases.router)
     app.include_router(approvals.router)
     app.include_router(policies.router)

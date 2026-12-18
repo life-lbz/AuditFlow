@@ -1,4 +1,4 @@
-"""Mock ERP HTTP 客户端（文档 §14.2 API 契约）。"""
+"""Mock ERP HTTP 客户端。"""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class ErpAdapter(Protocol):
 
 
 class ErpClient:
-    """调用 Mock ERP。把「HTTP 200」与「业务成功」区分开，交由上层判断（文档 §14.4）。"""
+    """调用 Mock ERP。把「HTTP 200」与「业务成功」区分开，交由上层判断。"""
 
     def __init__(
         self,

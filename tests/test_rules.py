@@ -1,4 +1,4 @@
-"""确定性规则引擎测试（文档 §9）：8 条规则逐条校验通过/失败/跳过，以及风险等级边界。"""
+"""确定性规则引擎测试：8 条规则逐条校验通过/失败/跳过，以及风险等级边界。"""
 
 from __future__ import annotations
 
@@ -557,7 +557,7 @@ async def test_approval_required_rejected():
 
 
 # ---------------------------------------------------------------------------
-# 风险评分边界（文档 §2.3）
+# 风险评分边界
 # ---------------------------------------------------------------------------
 
 
@@ -669,8 +669,8 @@ async def test_rule_engine_runs_all_default_rules_in_order():
     )
     outcome = await RuleEngine().run(ctx)
 
-    assert len(outcome.results) == 8
+    assert len(outcome.results) == 10
     assert [r.rule_name for r in outcome.results] == [r.name for r in default_rules()]
-    assert [r.status for r in outcome.results] == [RuleStatus.PASSED] * 8
+    assert [r.status for r in outcome.results] == [RuleStatus.PASSED] * 10
     assert outcome.failed == []
     assert outcome.risk.level == "low"

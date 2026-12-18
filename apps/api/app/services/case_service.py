@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.models import (
     Approval,
+    ApprovalStep,
     Case,
     Check,
     Decision,
@@ -17,13 +18,22 @@ from packages.core.models import (
     Evidence,
     ExecutionTask,
     FieldRevision,
+    User,
 )
 from packages.core.state_machine import TERMINAL_STATES, allowed_events
 from packages.documents.schema import DOCUMENT_TYPE_LABELS, FIELD_LABELS, REQUIRED_DOCUMENTS
 
+STEP_LABELS = {"manager": "部门主管", "reviewer": "财务复核", "admin": "管理员终审"}
+STEP_STATUS_LABELS = {
+    "pending": "待处理",
+    "approved": "已通过",
+    "rejected": "已驳回",
+    "skipped": "已作废",
+}
+
 
 async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]:
-    """聚合案件详情（文档 §15.2：字段、证据、规则、决策、审批、ERP 一次返回）。
+    """聚合案件详情（字段、证据、规则、决策、审批、ERP 一次返回）。
 
     数据库查询次数：1 次 Document（带 selectin 预取 pages + extracted_fields）
     + 1 次 Evidence + 1 次 Check + 1 次 Decision + 1 次 Approval + 1 次 ErpTransaction
@@ -101,6 +111,22 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
             .order_by(FieldRevision.created_at)
         )
     ).scalars().all()
+
+    step_rows = (
+        await session.execute(
+            select(ApprovalStep)
+            .where(ApprovalStep.case_id == case.id)
+            .order_by(ApprovalStep.submission_round, ApprovalStep.step_no)
+        )
+    ).scalars().all()
+    step_user_ids = {s.assignee_id for s in step_rows} | {s.approver_id for s in step_rows}
+    step_user_ids.discard(None)
+    step_names: dict[str, str] = {}
+    if step_user_ids:
+        users = (
+            await session.execute(select(User).where(User.id.in_(step_user_ids)))
+        ).scalars().all()
+        step_names = {u.id: (u.display_name or u.username) for u in users}
 
     document_items: list[dict[str, Any]] = []
     extracted: dict[str, Any] = {}
@@ -277,6 +303,30 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
                 "created_at": r.created_at.isoformat() if r.created_at else None,
             }
             for r in revisions
+        ],
+        "approval_steps": [
+            {
+                "id": s.id,
+                "step_no": s.step_no,
+                "required_role": s.required_role,
+                "required_role_label": STEP_LABELS.get(s.required_role, s.required_role),
+                "department_id": s.department_id,
+                "assignee_id": s.assignee_id,
+                "assignee_name": step_names.get(s.assignee_id or "", ""),
+                "status": s.status,
+                "status_label": STEP_STATUS_LABELS.get(s.status, s.status),
+                "action": s.action,
+                "comment": s.comment,
+                "approver_id": s.approver_id,
+                "approver_name": s.approver_name or step_names.get(s.approver_id or "", ""),
+                "case_version": s.case_version,
+                "submission_round": s.submission_round,
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+                "acted_at": s.acted_at.isoformat() if s.acted_at else None,
+                "due_at": s.due_at.isoformat() if s.due_at else None,
+                "escalated_at": s.escalated_at.isoformat() if s.escalated_at else None,
+            }
+            for s in step_rows
         ],
         "trace_url": f"/cases/{case.id}/trace",
         "allowed_events": [e.value for e in allowed_events(case.status)],

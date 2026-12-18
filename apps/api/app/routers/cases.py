@@ -1,4 +1,4 @@
-﻿"""案件 API（文档 §15：创建、上传、运行、重试、详情、轨迹）。"""
+﻿"""案件 API：创建、上传、运行、重试、详情、轨迹。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,16 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.config import get_settings
-from packages.core.models import Approval, Case, CaseStatus, Decision, Document, ExtractedField, FieldRevision
+from packages.core.models import (
+    Approval,
+    ApprovalStep,
+    Case,
+    CaseStatus,
+    Decision,
+    Document,
+    ExtractedField,
+    FieldRevision,
+)
 from packages.core.money import normalize_amount
 from packages.core.permissions import Action
 from packages.core.state_machine import CaseEvent, GuardFailedError, TransitionError, transition
@@ -28,8 +37,17 @@ from packages.documents.validation import DocumentValidationError, safe_filename
 from packages.gateway.factory import get_gateway
 from packages.orchestrator.orchestrator import CaseOrchestrator
 from packages.rules.engine import parse_date
+from packages.approval.routing import ensure_steps
 
-from ..deps import get_role, get_user_id, lock_case, require, require_case_owner
+from ..deps import (
+    RequestIdentity,
+    get_identity,
+    get_role,
+    get_user_id,
+    lock_case,
+    require,
+    require_case_owner,
+)
 from ..schemas.case import (
     CaseCreate,
     CaseDetail,
@@ -67,6 +85,12 @@ async def _invalidate_case_results(session: AsyncSession, case: Case, *, reason:
         .where(Approval.case_id == case.id, Approval.effective == 1)
         .values(effective=0)
     )
+    # 旧审批链同步作废：新材料/字段修订后必须重新生成审批步骤
+    await session.execute(
+        update(ApprovalStep)
+        .where(ApprovalStep.case_id == case.id, ApprovalStep.status == "pending")
+        .values(status="skipped", comment="内容已变更，审批步骤作废")
+    )
     await session.flush()
 
 
@@ -76,8 +100,9 @@ async def create_case(
     session: AsyncSession = Depends(get_session),
     role=Depends(get_role),
     user_id=Depends(get_user_id),
+    identity: RequestIdentity = Depends(get_identity),
 ) -> CaseOut:
-    """创建案件（文档 §15.1）。"""
+    """创建报销案件。"""
     require(role, Action.CREATE_CASE)
 
     case_id = new_id("case")
@@ -85,6 +110,9 @@ async def create_case(
     case = Case(
         id=case_id,
         employee_id=user_id,
+        department_id=identity.department_id,
+        employee_level=identity.level,
+        city_tier=identity.city_tier,
         category=payload.category,
         amount=payload.amount,
         description=payload.description,
@@ -112,13 +140,21 @@ async def list_cases(
     session: AsyncSession = Depends(get_session),
     role=Depends(get_role),
     user_id=Depends(get_user_id),
+    identity: RequestIdentity = Depends(get_identity),
 ) -> list[CaseOut]:
     stmt = select(Case).order_by(Case.created_at.desc())
     if role.value == "employee":
         require(role, Action.VIEW_OWN_CASE)
         stmt = stmt.where(Case.employee_id == user_id)
+    elif role.value == "manager":
+        # 主管：本人单据 + 本部门单据（跨部门需财务或管理员查看）
+        own = Case.employee_id == user_id
+        if identity.department_id:
+            stmt = stmt.where(own | (Case.department_id == identity.department_id))
+        else:
+            stmt = stmt.where(own)
     else:
-        stmt = stmt.where(Case.status != "")  # 审核员/管理员可看全部
+        stmt = stmt.where(Case.status != "")  # 财务/管理员可看全部
     if status:
         stmt = stmt.where(Case.status == status)
     rows = (await session.execute(stmt.limit(limit).offset(offset))).scalars().all()
@@ -134,6 +170,11 @@ async def get_case(
 ) -> CaseDetail:
     case = await _get_case(session, case_id)
     require_case_owner(role, user_id, case.employee_id)
+    # 待审案件展示审批链：首次访问时按组织关系与金额阈值生成（幂等）
+    if case.status == CaseStatus.WAITING_APPROVAL.value:
+        await ensure_steps(session, case)
+        await session.commit()
+        await session.refresh(case)
     detail = await build_case_detail(session, case)
     return CaseDetail(**CaseOut.model_validate(case).model_dump(), **detail)
 
@@ -148,11 +189,20 @@ async def upload_document(
     role=Depends(get_role),
     user_id=Depends(get_user_id),
 ) -> dict[str, Any]:
-    """上传文档并立即完成解析与字段抽取（文档 §7.1）。"""
+    """上传文档并立即完成解析与字段抽取。"""
     require(role, Action.MODIFY_FIELDS)
     case = await _get_case(session, case_id)
     require_case_owner(role, user_id, case.employee_id)
-    if case.status not in {CaseStatus.CREATED.value, CaseStatus.INGESTED.value, CaseStatus.NEEDS_INFO.value}:
+    if case.status not in {
+        CaseStatus.CREATED.value,
+        CaseStatus.INGESTED.value,
+        CaseStatus.NEEDS_INFO.value,
+        CaseStatus.EXTRACTED.value,
+        CaseStatus.EVIDENCE_READY.value,
+        CaseStatus.VALIDATED.value,
+        CaseStatus.DECIDED.value,
+        CaseStatus.VERIFIED.value,
+    }:
         raise HTTPException(status_code=409, detail="当前状态不可添加材料，请先申请退回补件")
 
     filename = safe_filename(file.filename)
@@ -215,8 +265,18 @@ async def upload_document(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # 推进状态机：CREATED → INGESTED / NEEDS_INFO → EXTRACTED
+    # 已产生中间结论的案件补材料时，统一回到 EXTRACTED 重新审核
     await session.refresh(case)
-    for event in (CaseEvent.DOCUMENTS_UPLOADED,):
+    if case.status in {
+        CaseStatus.EVIDENCE_READY.value,
+        CaseStatus.VALIDATED.value,
+        CaseStatus.DECIDED.value,
+        CaseStatus.VERIFIED.value,
+    }:
+        events = (CaseEvent.FIELDS_REVISED,)
+    else:
+        events = (CaseEvent.DOCUMENTS_UPLOADED,)
+    for event in events:
         try:
             await transition(
                 session,
@@ -375,7 +435,7 @@ async def get_page_image(
     role=Depends(get_role),
     user_id=Depends(get_user_id),
 ):
-    """返回文档页面原图（证据查看器使用，文档 §16.2）。"""
+    """返回文档页面原图（证据查看器使用）。"""
     from packages.core.models import DocumentPage
 
     require(role, Action.VIEW_TRACE)
@@ -416,7 +476,7 @@ async def run_case(
     role=Depends(get_role),
     user_id=Depends(get_user_id),
 ) -> RunResponse:
-    """启动工作流（文档 §15：POST /cases/{id}/run）。"""
+    """启动工作流（POST /cases/{id}/run）。"""
     require(role, Action.MODIFY_FIELDS)
     case = await _get_case(session, case_id)
     require_case_owner(role, user_id, case.employee_id)
@@ -467,7 +527,7 @@ async def retry_case(
     role=Depends(get_role),
     user_id=Depends(get_user_id),
 ) -> RunResponse:
-    """从检查点重试（文档 §15：POST /cases/{id}/retry）。
+    """从检查点重试（POST /cases/{id}/retry）。
 
     适用于 FAILED / ESCALATED / NEEDS_INFO 等中间态：状态回退后按当前快照继续推进。
     """
@@ -561,7 +621,7 @@ async def replay_case(
     role=Depends(get_role),
     user_id=Depends(get_user_id),
 ) -> dict[str, Any]:
-    """确定性回放（文档 §18.2）：按顺序重建案件处理过程，不产生任何副作用。"""
+    """确定性回放：按顺序重建案件处理过程，不产生任何副作用。"""
     require(role, Action.VIEW_TRACE)
     case = await _get_case(session, case_id)
     require_case_owner(role, user_id, case.employee_id)

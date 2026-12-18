@@ -1,6 +1,89 @@
 // 与后端 API 契约一一对应的类型定义
 
-export type Role = 'employee' | 'reviewer' | 'admin';
+export type Role = 'employee' | 'manager' | 'reviewer' | 'exec' | 'chairman' | 'admin';
+
+/** 职级：住宿与差旅分档校验使用 */
+export type UserLevel = 'employee' | 'manager' | 'director' | 'vp';
+
+/** 城市档位：一线城市与其他城市分档 */
+export type CityTier = 'tier1' | 'other';
+
+/** 当前登录账号（身份来自登录，不再由前端切换角色） */
+export interface UserInfo {
+  id: string;
+  username: string;
+  display_name: string;
+  role: Role;
+  department_id: string | null;
+  department_name: string;
+  manager_id: string | null;
+  /** 职级（老数据可能缺省） */
+  level?: UserLevel | string;
+  /** 城市档位（老数据可能缺省） */
+  city_tier?: CityTier | string;
+  active: number;
+}
+
+export interface LoginResult extends UserInfo {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export interface AdminUserRow {
+  id: string;
+  username: string;
+  display_name: string;
+  email: string;
+  role: Role;
+  department_id: string | null;
+  department_name: string;
+  manager_id: string | null;
+  manager_name: string;
+  level: UserLevel | string;
+  city_tier: CityTier | string;
+  active: number;
+}
+
+export interface AdminDepartment {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  manager_id: string | null;
+  manager_name: string;
+  active: number;
+}
+
+export interface AdminUsersResponse {
+  users: AdminUserRow[];
+  departments: AdminDepartment[];
+}
+
+/** 审批链单步（多级审批） */
+export interface ApprovalStep {
+  id: string;
+  step_no: number;
+  required_role: string;
+  required_role_label: string;
+  department_id: string | null;
+  assignee_id: string | null;
+  assignee_name: string;
+  status: string;
+  status_label: string;
+  action: string | null;
+  comment: string;
+  approver_id: string | null;
+  approver_name: string;
+  case_version: number;
+  submission_round: number;
+  created_at: string | null;
+  /** 应完成时间（按工作日计算） */
+  due_at?: string | null;
+  /** 超时升级时间，非空表示该节点已因超时升级 */
+  escalated_at?: string | null;
+  acted_at: string | null;
+}
+
 
 export type CaseCategory = 'travel' | 'meal' | 'office_supplies';
 
@@ -204,6 +287,7 @@ export interface CaseDetail extends CaseOut {
   checks: CheckItem[];
   decision: DecisionOut | null;
   approvals: ApprovalOut[];
+  approval_steps: ApprovalStep[];
   erp_transaction: ErpTransaction | null;
   execution_task: ExecutionTask | null;
   field_revisions: FieldRevision[];
@@ -308,6 +392,8 @@ export interface ApprovalResult {
   action: string;
   status: string;
   detail: string;
+  step_no?: number | null;
+  next_step?: ApprovalStep | null;
   erp?: Record<string, unknown> | null;
   execution_task_id?: string | null;
   errors?: string[];

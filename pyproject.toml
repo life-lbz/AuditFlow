@@ -24,11 +24,17 @@ dependencies = [
     "orjson>=3.10",
     "pypdf>=6.0",
     "pypdfium2>=4.30,<6",
+    "pgvector>=0.3",
     "pillow>=11.0",
     "reportlab>=4.2",
 ]
 
 [project.optional-dependencies]
+# 本地 GPU 部署模型服务时安装（权重目录见 models/README.md）
+local-model = [
+    "transformers>=4.49",
+    "accelerate>=1.0",
+]
 dev = [
     "pytest>=9.1",
     "pytest-asyncio>=1.4",

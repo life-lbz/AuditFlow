@@ -1,4 +1,4 @@
-"""只读工具：检索制度条款（文档 §11.1 search_policy）。"""
+"""只读工具：检索制度条款（search_policy）。"""
 
 from __future__ import annotations
 

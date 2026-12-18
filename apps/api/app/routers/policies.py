@@ -1,4 +1,4 @@
-"""制度与检索 API（文档 §8）。"""
+"""制度与检索 API。"""
 
 from __future__ import annotations
 

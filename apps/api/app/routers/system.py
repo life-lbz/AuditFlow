@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.auth import create_token
 from packages.core.config import get_settings
 from packages.core.db import get_session
 from packages.core.health import run_readiness
@@ -20,43 +18,8 @@ from packages.core.state_machine import TERMINAL_STATES
 from packages.core.tracing import EVENT_VERIFIER_FINISHED
 from packages.erp.client import ErpClient
 from packages.gateway.factory import get_gateway
-from ..deps import get_role, get_user_id
 
 router = APIRouter(tags=["system"])
-
-
-@router.get("/auth/mode")
-async def auth_mode() -> dict[str, str]:
-    return {"mode": get_settings().auth_mode.strip().lower()}
-
-
-@router.get("/auth/me")
-async def current_user(role=Depends(get_role), user_id=Depends(get_user_id)) -> dict[str, str]:
-    return {"role": role.value, "user_id": user_id}
-
-
-class TokenRequest(BaseModel):
-    user_id: str = Field(min_length=1, max_length=64, description="用户标识")
-    role: Literal["employee", "reviewer", "admin"] = "employee"
-    ttl_seconds: int | None = Field(default=None, ge=60, le=86400)
-
-
-@router.post("/auth/token")
-async def issue_token(payload: TokenRequest) -> dict[str, Any]:
-    """签发访问令牌（仅 AUTH_MODE=dev 开放；生产由企业 SSO 或 CLI 签发）。"""
-    settings = get_settings()
-    if (settings.auth_mode or "dev").strip().lower() != "dev":
-        raise HTTPException(
-            status_code=403,
-            detail="当前为 token 鉴权模式，请使用企业 SSO 或 python -m packages.core.auth 签发",
-        )
-    ttl = payload.ttl_seconds or settings.auth_token_ttl_secs
-    return {
-        "access_token": create_token(payload.user_id, payload.role, ttl_seconds=ttl),
-        "token_type": "bearer",
-        "expires_in": ttl,
-        "role": payload.role,
-    }
 
 
 @router.get("/health")

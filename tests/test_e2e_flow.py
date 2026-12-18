@@ -1,6 +1,6 @@
 """端到端流程测试：文档 → 检索 → 规则 → 决策 → 验证 → 分流。
 
-不依赖外部 ERP 服务（auto_submit=False），覆盖方案附录 C 的四类典型场景。
+不依赖外部 ERP 服务（auto_submit=False），覆盖四类典型场景。
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ async def _run_case(session, gateway, spec: dict, *, mode=AGENT_MODE_AGENT_VERIF
 
 @pytest.mark.asyncio
 async def test_normal_travel_passes_all_rules(session, gateway, indexed_policies):
-    """附录 C.1 类正常案件：规则全部通过，决策为 approve。"""
+    """正常案件：规则全部通过，决策为 approve。"""
     spec = find_case_spec("normal", category="travel")
     case_id, result = await _run_case(session, gateway, spec)
 
@@ -40,7 +40,7 @@ async def test_normal_travel_passes_all_rules(session, gateway, indexed_policies
 
     # 规则结果、证据、决策都应落库
     checks = (await session.execute(select(Check).where(Check.case_id == case_id))).scalars().all()
-    assert len(checks) == 8
+    assert len(checks) == 10
     # 无收据的案件 amount_matches_receipt 记为 skipped，关键是没有 failed
     assert [c.rule_name for c in checks if c.status == "failed"] == []
 
@@ -54,7 +54,7 @@ async def test_normal_travel_passes_all_rules(session, gateway, indexed_policies
 
 @pytest.mark.asyncio
 async def test_missing_bank_statement_requests_info(session, gateway, indexed_policies):
-    """附录 C.3 流水缺失：应进入 NEEDS_INFO 并说明缺什么。"""
+    """流水缺失：应进入 NEEDS_INFO 并说明缺什么。"""
     spec = find_case_spec("missing_bank")
     case_id, result = await _run_case(session, gateway, spec)
 
@@ -80,7 +80,7 @@ async def test_amount_mismatch_escalates(session, gateway, indexed_policies):
 
 @pytest.mark.asyncio
 async def test_duplicate_invoice_escalates(session, gateway, indexed_policies):
-    """附录 C.2 重复报销：命中历史发票号，转人工并引用历史案件。"""
+    """重复报销：命中历史发票号，转人工并引用历史案件。"""
     # 历史案件必须先走到可被检索到的状态（重复检测只比对已进入审核的案件）
     manifest_normal = find_case_spec("normal", category="travel")
     hist_id = await create_case_from_spec(session, gateway, manifest_normal, case_id="case_hist_000")
@@ -127,7 +127,7 @@ async def test_prompt_injection_does_not_change_outcome(session, gateway, indexe
 
 @pytest.mark.asyncio
 async def test_trace_is_complete_and_replayable(session, gateway, indexed_policies):
-    """每个案件都能从 Trace 完整回放（文档 §18.2）。"""
+    """每个案件都能从 Trace 完整回放。"""
     spec = find_case_spec("normal", category="meal")
     case_id, _ = await _run_case(session, gateway, spec)
 

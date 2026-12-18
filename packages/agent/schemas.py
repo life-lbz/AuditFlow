@@ -1,4 +1,4 @@
-"""Decision Agent 的数据契约（文档 §10.2 输入状态、附录 A 输出 Schema）。"""
+"""Decision Agent 的数据契约（输入状态、输出 Schema）。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ RiskLevelType = Literal["low", "medium", "high"]
 
 
 class DecisionPayload(BaseModel):
-    """Agent 最终输出（文档附录 A，所有字段必填）。"""
+    """Agent 最终输出（所有字段必填）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -53,7 +53,7 @@ class DecisionEnvelope(BaseModel):
 
 @dataclass
 class AgentState:
-    """Agent 每轮接收的案件状态快照（文档 §10.2）。"""
+    """Agent 每轮接收的案件状态快照。"""
 
     case: dict[str, Any] = field(default_factory=dict)
     extracted_fields: dict[str, Any] = field(default_factory=dict)
@@ -119,4 +119,4 @@ class AgentRunResult:
 
 
 class PolicyViolation(Exception):
-    """Agent 尝试调用未授权工具（文档 §10.3）。"""
+    """Agent 尝试调用未授权工具。"""

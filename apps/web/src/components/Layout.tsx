@@ -1,84 +1,172 @@
-import { Alert, Button, ConfigProvider, Input, Layout as AntLayout, Menu, Select, Spin, theme } from 'antd';
+import { Alert, Button, ConfigProvider, Input, Layout as AntLayout, Menu, Spin, theme } from 'antd';
+import type { MenuProps } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { getAccessToken, setAccessToken } from '../api';
+import { errorMessage } from '../api';
 import { ROLE_LABELS, useRole } from '../role';
-import type { Role } from '../types';
 
+function navItemsFor(role: string): NonNullable<MenuProps['items']> {
+  switch (role) {
+    case 'manager':
+      return [
+        { key: '/cases', label: '部门报销' },
+        { key: '/cases/new', label: '发起报销' },
+        { key: '/review', label: '待我审批' },
+      ];
+    case 'reviewer':
+      return [
+        { key: '/cases', label: '报销台账' },
+        { key: '/review', label: '待我审批' },
+      ];
+    case 'exec':
+    case 'chairman':
+      return [
+        { key: '/cases', label: '报销台账' },
+        { key: '/review', label: '待我审批' },
+      ];
+    case 'admin':
+      return [
+        { key: '/cases', label: '报销台账' },
+        { key: '/review', label: '待我审核' },
+        { key: '/admin/users', label: '成员管理' },
+        { key: '/eval', label: '评测工具' },
+      ];
+    default:
+      return [
+        { key: '/cases', label: '我的报销' },
+        { key: '/cases/new', label: '发起报销' },
+      ];
+  }
+}
+
+/** 工作台外壳：登录、导航与按角色隔离的路由 */
 export function Layout() {
-  const { role, userId, setRole, authMode, signedIn, refreshIdentity } = useRole();
+  const { role, user, authMode, signedIn, login, logout } = useRole();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const [token, setToken] = useState('');
-  const [loginError, setLoginError] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
   const [checking, setChecking] = useState(false);
-  const employee = role === 'employee';
-  const items = [
-    { key: '/cases', label: employee ? '我的报销' : '报销台账' },
-    ...(employee ? [{ key: '/cases/new', label: '发起报销' }] : [{ key: '/review', label: '待我审核' }]),
-    ...(role === 'admin' && authMode === 'dev' ? [{ key: '/eval', label: '评测工具' }] : []),
-  ];
-  const selected = items.find((item) => item.key === pathname)?.key ?? '/cases';
+
+  const items = useMemo<NonNullable<MenuProps['items']>>(() => navItemsFor(role), [role]);
+  const selectedKey = items?.find(
+    (item) => item !== null && 'key' in item && String(item.key) === pathname,
+  )?.key;
+  const selected = typeof selectedKey === 'string' ? selectedKey : '/cases';
+
+  const canReview =
+    role === 'manager' ||
+    role === 'reviewer' ||
+    role === 'exec' ||
+    role === 'chairman' ||
+    role === 'admin';
+  const canCreate = role === 'employee' || role === 'manager';
+  const blocked =
+    (pathname.startsWith('/eval') && role !== 'admin') ||
+    (pathname.startsWith('/admin') && role !== 'admin') ||
+    (pathname === '/review' && !canReview) ||
+    (pathname === '/cases/new' && !canCreate);
 
   async function signIn() {
     setChecking(true);
-    setAccessToken(token);
-    const valid = await refreshIdentity();
-    setChecking(false);
-    setLoginError(!valid);
-    if (valid) setToken('');
-    else setAccessToken('');
+    setLoginError('');
+    try {
+      await login(username.trim(), password);
+      setPassword('');
+    } catch (error) {
+      setLoginError(errorMessage(error));
+    } finally {
+      setChecking(false);
+    }
   }
 
   return (
-    <ConfigProvider locale={zhCN} theme={{
-      algorithm: theme.defaultAlgorithm,
-      token: { colorPrimary: '#245bb0', borderRadius: 6, colorBgLayout: '#f3f5f8' },
-    }}>
+    <ConfigProvider
+      locale={zhCN}
+      theme={{
+        algorithm: theme.defaultAlgorithm,
+        token: { colorPrimary: '#245bb0', borderRadius: 6, colorBgLayout: '#f3f5f8' },
+      }}
+    >
       {authMode === 'loading' ? (
-        <div className="workspace-login"><Spin tip="正在连接报销工作台"><div /></Spin></div>
+        <div className="workspace-login">
+          <Spin tip="正在连接报销工作台">
+            <div />
+          </Spin>
+        </div>
       ) : authMode === 'unavailable' ? (
         <div className="workspace-login">
           <Alert type="error" showIcon message="暂时无法连接报销工作台" />
           <Button onClick={() => window.location.reload()}>重新连接</Button>
         </div>
       ) : !signedIn ? (
-        <form className="workspace-login panel" onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
+        <form
+          className="workspace-login panel"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void signIn();
+          }}
+        >
           <h1>登录报销工作台</h1>
-          <label htmlFor="workspace-token">访问令牌</label>
-          <Input.Password id="workspace-token" value={token} onChange={(event) => setToken(event.target.value)} />
-          {loginError && <Alert type="error" showIcon message="登录失败，请检查访问令牌是否有效。" />}
-          <Button type="primary" htmlType="submit" loading={checking} disabled={!token.trim()}>登录</Button>
+          <p className="panel__sub">账号与角色由管理员分配，登录后按岗位显示可用功能</p>
+          <label htmlFor="workspace-username">账号</label>
+          <Input
+            id="workspace-username"
+            autoComplete="username"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            placeholder="如 u_1002"
+          />
+          <label htmlFor="workspace-password">密码</label>
+          <Input.Password
+            id="workspace-password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          {loginError && <Alert type="error" showIcon message={loginError} />}
+          <Button
+            type="primary"
+            htmlType="submit"
+            loading={checking}
+            disabled={!username.trim() || !password}
+          >
+            登录
+          </Button>
         </form>
       ) : (
         <AntLayout className="workspace">
           <header className="workspace-header">
-            <span className="workspace-brand">AuditFlow <span>报销工作台</span></span>
+            <span className="workspace-brand">
+              AuditFlow <span>报销工作台</span>
+            </span>
             <div className="workspace-account">
-              <span>{ROLE_LABELS[role]} · {userId}</span>
-              {authMode === 'dev' ? (
-                <Select<Role>
-                  aria-label="本地演示身份"
-                  value={role}
-                  options={(Object.keys(ROLE_LABELS) as Role[]).map((value) => ({
-                    value, label: `演示：${ROLE_LABELS[value]}`,
-                  }))}
-                  onChange={(value) => { setRole(value); navigate('/cases'); }}
-                />
-              ) : getAccessToken() && (
-                <Button onClick={() => { setAccessToken(''); void refreshIdentity(); }}>退出登录</Button>
-              )}
+              <span>
+                {user?.display_name || user?.username} · {ROLE_LABELS[role]}
+                {user?.department_name ? ` · ${user.department_name}` : ''}
+              </span>
+              <Button
+                onClick={() => {
+                  void logout();
+                  navigate('/cases');
+                }}
+              >
+                退出登录
+              </Button>
             </div>
           </header>
           <nav className="workspace-nav" aria-label="主导航">
-            <Menu mode="horizontal" items={items} selectedKeys={[selected]} onClick={({ key }) => navigate(key)} />
+            <Menu
+              mode="horizontal"
+              items={items}
+              selectedKeys={[selected]}
+              onClick={({ key }) => navigate(key)}
+            />
           </nav>
           <AntLayout.Content className="workspace-content">
-            {(pathname.startsWith('/eval') && (role !== 'admin' || authMode !== 'dev'))
-              || (pathname === '/review' && employee)
-              || (pathname === '/cases/new' && !employee)
-              ? <Navigate to="/cases" replace /> : <Outlet />}
+            {blocked ? <Navigate to="/cases" replace /> : <Outlet />}
           </AntLayout.Content>
         </AntLayout>
       )}

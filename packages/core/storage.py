@@ -1,6 +1,6 @@
 """文档存储抽象：MinIO（默认）或本地文件系统（离线开发/测试）。
 
-原始文档、页面图片统一按 storage_key 存放，数据库中只保存 key 与 sha256（文档 §20.1）。
+原始文档、页面图片统一按 storage_key 存放，数据库中只保存 key 与 sha256。
 """
 
 from __future__ import annotations

@@ -1,6 +1,7 @@
 // API 客户端：统一注入 X-Role / X-User-Id（dev 模式）或 Bearer Token（token 模式）
 
 import type {
+  AdminUsersResponse,
   ApprovalOut,
   ApprovalResult,
   CaseDetail,
@@ -10,6 +11,7 @@ import type {
   EvalRunSummary,
   ErpHealth,
   FieldReviseResult,
+  LoginResult,
   ModelHealth,
   PolicySummary,
   ReconcileResult,
@@ -20,6 +22,7 @@ import type {
   SystemInfo,
   TraceEvent,
   UploadDocumentResponse,
+  UserInfo,
 } from './types';
 
 const RAW_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000';
@@ -182,7 +185,40 @@ function query(params: Record<string, string | number | boolean | undefined | nu
 
 export const api = {
   authMode: () => request<{ mode: string }>('/auth/mode'),
-  currentUser: () => request<{ role: Role; user_id: string }>('/auth/me'),
+  login: (username: string, password: string) =>
+    request<LoginResult>('/auth/login', { method: 'POST', body: { username, password } }),
+  currentUser: () => request<UserInfo>('/auth/me'),
+  logout: () => request<{ detail: string }>('/auth/logout', { method: 'POST' }),
+
+  // 管理员：成员与部门
+  adminUsers: () => request<AdminUsersResponse>('/admin/users'),
+  updateUser: (
+    userId: string,
+    body: {
+      role?: string;
+      department_id?: string | null;
+      manager_id?: string | null;
+      active?: boolean;
+      display_name?: string;
+      /** 职级：employee / manager / director / vp */
+      level?: string;
+      /** 城市档位：tier1 / other */
+      city_tier?: string;
+    },
+  ) => request<{ id: string; changes: Record<string, unknown> }>(
+    `/admin/users/${encodeURIComponent(userId)}`,
+    { method: 'PATCH', body },
+  ),
+  createDepartment: (body: { name: string; parent_id?: string | null; manager_id?: string | null }) =>
+    request<{ id: string; name: string }>('/admin/departments', { method: 'POST', body }),
+  updateDepartment: (
+    departmentId: string,
+    body: { name?: string; parent_id?: string | null; manager_id?: string | null; active?: boolean },
+  ) => request<{ id: string; name: string }>(
+    `/admin/departments/${encodeURIComponent(departmentId)}`,
+    { method: 'PATCH', body },
+  ),
+
   // 系统
   health: () => request<{ status: string }>('/health'),
   systemInfo: () => request<SystemInfo>('/system/info'),
