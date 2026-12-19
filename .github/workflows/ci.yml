@@ -55,7 +55,7 @@ jobs:
           POSTGRES_DB: auditflow
         ports: ["5432:5432"]
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 5
@@ -63,7 +63,7 @@ jobs:
         image: redis:7-alpine
         ports: ["6379:6379"]
         options: >-
-          --health-cmd redis-cli ping
+          --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 5
