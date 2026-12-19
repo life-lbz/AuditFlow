@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.core.config import get_settings
 from packages.core.models import (
     Approval,
     ApprovalStep,
     Case,
+    CaseStatus,
     Check,
     Decision,
     Document,
@@ -18,6 +21,7 @@ from packages.core.models import (
     Evidence,
     ExecutionTask,
     FieldRevision,
+    TraceEvent,
     User,
 )
 from packages.core.state_machine import TERMINAL_STATES, allowed_events
@@ -30,6 +34,23 @@ STEP_STATUS_LABELS = {
     "rejected": "已驳回",
     "skipped": "已作废",
 }
+
+
+async def next_case_no(session: AsyncSession, prefix: str = "BX") -> str:
+    """生成业务单号：前缀 + 日期 + 当日流水，如 BX20261219-0007。"""
+    day = datetime.now().strftime("%Y%m%d")
+    rows = (
+        await session.execute(
+            select(Case.case_no).where(Case.case_no.like(f"{prefix}{day}-%"))
+        )
+    ).scalars().all()
+    max_seq = 0
+    for value in rows:
+        try:
+            max_seq = max(max_seq, int(value.rsplit("-", 1)[1]))
+        except (AttributeError, IndexError, ValueError):
+            continue
+    return f"{prefix}{day}-{max_seq + 1:04d}"
 
 
 async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]:
@@ -192,7 +213,67 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
         if t.value not in present_types
     ]
 
+    # 待补材料：补充次数按送审轮次换算（首轮为 1，每补一次 +1），并给出具体缺口项
+    resubmit_count = max(case.submission_round - 1, 0)
+    resubmit_limit = get_settings().max_resubmissions
+    missing_items: list[str] = []
+    status_reasons: list[str] = []
+    abnormal_statuses = {
+        CaseStatus.NEEDS_INFO.value,
+        CaseStatus.ESCALATED.value,
+        CaseStatus.FAILED.value,
+        CaseStatus.REJECTED.value,
+    }
+    if case.status in abnormal_statuses:
+        trace_rows = (
+            await session.execute(
+                select(TraceEvent)
+                .where(
+                    TraceEvent.case_id == case.id,
+                    TraceEvent.event_type.in_(("decision_made", "verifier_finished")),
+                )
+                .order_by(TraceEvent.created_at.desc())
+                .limit(20)
+            )
+        ).scalars().all()
+        latest_decision_trace = next(
+            (t for t in trace_rows if t.event_type == "decision_made"), None
+        )
+        latest_verifier_trace = next(
+            (t for t in trace_rows if t.event_type == "verifier_finished"), None
+        )
+        if latest_decision_trace is not None:
+            decision_payload = (latest_decision_trace.payload_json or {}).get("decision") or {}
+            missing_items = [
+                str(item).strip()
+                for item in (decision_payload.get("missing_items") or [])
+                if str(item).strip()
+            ]
+            summary = str(decision_payload.get("summary") or "").strip()
+            if summary:
+                status_reasons.append(summary)
+        if latest_verifier_trace is not None:
+            verifier_payload = latest_verifier_trace.payload_json or {}
+            if verifier_payload.get("status") == "failed" and verifier_payload.get("reason"):
+                status_reasons.append(f"验证未通过：{verifier_payload['reason']}")
+        if case.status in {CaseStatus.FAILED.value, CaseStatus.ESCALATED.value}:
+            for check in checks:
+                if check.status == "failed":
+                    message = (check.result_json or {}).get("message") or check.rule_name
+                    status_reasons.append(f"规则未通过：{message}")
+        if case.status == CaseStatus.REJECTED.value:
+            reject_approvals = [a for a in approvals if a.action == "reject" and a.comment]
+            if reject_approvals:
+                status_reasons.insert(0, f"驳回原因：{reject_approvals[-1].comment}")
+        status_reasons = list(dict.fromkeys(s.strip() for s in status_reasons if s.strip()))[:6]
+    can_resubmit = (
+        case.status == CaseStatus.NEEDS_INFO.value and resubmit_count < resubmit_limit
+    )
+    employee = await session.get(User, case.employee_id)
+    employee_name = (employee.display_name or case.employee_id) if employee else case.employee_id
+
     return {
+        "employee_name": employee_name,
         "documents": document_items,
         "extracted_fields": extracted,
         "evidence": [
@@ -331,6 +412,11 @@ async def build_case_detail(session: AsyncSession, case: Case) -> dict[str, Any]
         "trace_url": f"/cases/{case.id}/trace",
         "allowed_events": [e.value for e in allowed_events(case.status)],
         "missing_documents": missing_documents,
+        "missing_items": missing_items,
+        "resubmit_count": resubmit_count,
+        "resubmit_limit": resubmit_limit,
+        "can_resubmit": can_resubmit,
+        "status_reasons": status_reasons,
     }
 
 

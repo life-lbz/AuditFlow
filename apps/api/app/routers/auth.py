@@ -28,6 +28,8 @@ class UserOut(BaseModel):
     id: str
     username: str
     display_name: str
+    # 联系电话（报销申请页展示）
+    phone: str = ""
     role: str
     department_id: str | None = None
     department_name: str = ""
@@ -48,6 +50,7 @@ def _user_out(user: User, department_name: str = "") -> UserOut:
         id=user.id,
         username=user.username,
         display_name=user.display_name or user.username,
+        phone=user.phone or "",
         role=user.role,
         department_id=user.department_id,
         department_name=department_name,
@@ -75,14 +78,19 @@ async def login(
     payload: LoginRequest,
     session: AsyncSession = Depends(get_session),
 ) -> LoginResponse:
-    """账号口令登录：校验通过后签发访问 Token。"""
-    from sqlalchemy import select
+    """账号口令登录：支持用户名或手机号，校验通过后签发访问 Token。"""
+    from sqlalchemy import or_, select
 
+    identifier = payload.username.strip()
     user = (
-        await session.execute(select(User).where(User.username == payload.username.strip()))
+        await session.execute(
+            select(User)
+            .where(or_(User.username == identifier, User.phone == identifier))
+            .order_by(User.id)
+        )
     ).scalars().first()
     if user is None or not verify_password(payload.password, user.password_hash or ""):
-        raise HTTPException(status_code=401, detail="账号或密码错误")
+        raise HTTPException(status_code=401, detail="用户名/手机号或密码错误")
     if not user.active:
         raise HTTPException(status_code=403, detail="账号已停用，请联系管理员")
 

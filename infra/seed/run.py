@@ -273,15 +273,15 @@ async def seed_users(*, password: str = "demo1234") -> int:
         ("dept_admin", "管理部", None),
     ]
     users = [
-        # id, username, display_name, role, department, manager, level, city_tier
-        ("u_1002", "u_1002", "张伟", "employee", "dept_rd", "u_2001", "employee", "tier1"),
-        ("u_1007", "u_1007", "李娜", "employee", "dept_mkt", "u_2003", "employee", "tier1"),
-        ("u_2001", "u_2001", "刘建国", "manager", "dept_rd", None, "manager", "tier1"),
-        ("u_2003", "u_2003", "陈晓", "manager", "dept_mkt", None, "manager", "tier1"),
-        ("reviewer_demo", "reviewer_demo", "王敏（财务）", "reviewer", "dept_fin", None, "employee", "other"),
-        ("exec_demo", "exec_demo", "周涛（分管副总）", "exec", "dept_admin", None, "vp", "tier1"),
-        ("chairman_demo", "chairman_demo", "孙明（总经理）", "chairman", "dept_admin", None, "vp", "tier1"),
-        ("admin_demo", "admin_demo", "赵磊（管理员）", "admin", "dept_admin", None, "employee", "other"),
+        # id, username, display_name, role, department, manager, level, city_tier, phone
+        ("u_1002", "u_1002", "张伟", "employee", "dept_rd", "u_2001", "employee", "tier1", "13800001002"),
+        ("u_1007", "u_1007", "李娜", "employee", "dept_mkt", "u_2003", "employee", "tier1", "13800001007"),
+        ("u_2001", "u_2001", "刘建国", "manager", "dept_rd", None, "manager", "tier1", "13800002001"),
+        ("u_2003", "u_2003", "陈晓", "manager", "dept_mkt", None, "manager", "tier1", "13800002003"),
+        ("reviewer_demo", "reviewer_demo", "王敏（财务）", "reviewer", "dept_fin", None, "employee", "other", "13800003001"),
+        ("exec_demo", "exec_demo", "周涛（分管副总）", "exec", "dept_admin", None, "vp", "tier1", "13800004001"),
+        ("chairman_demo", "chairman_demo", "孙明（总经理）", "chairman", "dept_admin", None, "vp", "tier1", "13800005001"),
+        ("admin_demo", "admin_demo", "赵磊（管理员）", "admin", "dept_admin", None, "employee", "other", "13800006001"),
     ]
 
     async with SessionLocal() as session:
@@ -296,7 +296,7 @@ async def seed_users(*, password: str = "demo1234") -> int:
         await session.flush()
 
         password_hash = hash_password(password)
-        for user_id, username, display_name, role, dept_id, manager_id, level, city_tier in users:
+        for user_id, username, display_name, role, dept_id, manager_id, level, city_tier, phone in users:
             user = await session.get(User, user_id)
             if user is None:
                 session.add(
@@ -305,6 +305,7 @@ async def seed_users(*, password: str = "demo1234") -> int:
                         username=username,
                         display_name=display_name,
                         email=f"{username}@example.com",
+                        phone=phone,
                         password_hash=password_hash,
                         role=role,
                         department_id=dept_id,
@@ -322,6 +323,7 @@ async def seed_users(*, password: str = "demo1234") -> int:
                 user.manager_id = manager_id
                 user.level = level
                 user.city_tier = city_tier
+                user.phone = phone
                 user.active = 1
                 if not user.password_hash:
                     user.password_hash = password_hash
@@ -331,11 +333,49 @@ async def seed_users(*, password: str = "demo1234") -> int:
     return len(users)
 
 
+async def seed_case_fields() -> int:
+    """为历史报销单补齐报销信息字段：费用日期、费用明细、收款账户、开户行、联系电话。"""
+    from packages.core.models import User
+
+    banks = ["招商银行上海分行", "工商银行北京分行", "建设银行广州分行", "中国银行深圳分行"]
+    async with SessionLocal() as session:
+        phones = {
+            user_id: phone
+            for user_id, phone in (await session.execute(select(User.id, User.phone))).all()
+        }
+        cases = (await session.execute(select(Case).order_by(Case.created_at))).scalars().all()
+        for index, case in enumerate(cases):
+            if case.expense_date is None and case.created_at is not None:
+                case.expense_date = case.created_at.date()
+            if not case.expense_items:
+                total = round(float(case.amount or 0), 2)
+                if case.category == "travel":
+                    hotel = round(total * 0.7, 2)
+                    case.expense_items = [
+                        {"name": "住宿", "amount": hotel},
+                        {"name": "市内交通", "amount": round(total - hotel, 2)},
+                    ]
+                elif case.category == "meal":
+                    case.expense_items = [{"name": "工作餐", "amount": total}]
+                else:
+                    case.expense_items = [{"name": "办公用品", "amount": total}]
+            if not case.payee_account:
+                case.payee_account = f"6222020200{index + 1:08d}"
+            if not case.payee_bank:
+                case.payee_bank = banks[index % len(banks)]
+            if not case.contact_phone:
+                case.contact_phone = phones.get(case.employee_id) or ""
+        await session.commit()
+
+    print(f"[case-fields] 已为 {len(cases)} 条报销单补齐报销信息字段")
+    return len(cases)
+
+
 async def main_async(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="AuditFlow 种子数据")
     parser.add_argument(
         "command",
-        choices=["all", "policies", "fixtures", "evals", "demo-case", "backfill", "users"],
+        choices=["all", "policies", "fixtures", "evals", "demo-case", "backfill", "users", "case-fields"],
         help="要执行的步骤",
     )
     parser.add_argument("--case-id", default=None, help="demo-case 时指定案件 ID")
@@ -359,6 +399,8 @@ async def main_async(argv: list[str]) -> int:
         await backfill_evidence()
     if args.command in {"all", "users"}:
         await seed_users()
+    if args.command == "case-fields":
+        await seed_case_fields()
     return 0
 
 

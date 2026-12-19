@@ -33,7 +33,12 @@ from packages.core.tracing import (
 )
 from packages.documents.parser import DocumentParseError
 from packages.documents.service import ingest_document
-from packages.documents.validation import DocumentValidationError, safe_filename, validate_upload
+from packages.documents.validation import (
+    ALLOWED_EXTENSIONS,
+    DocumentValidationError,
+    safe_filename,
+    validate_upload,
+)
 from packages.gateway.factory import get_gateway
 from packages.orchestrator.orchestrator import CaseOrchestrator
 from packages.rules.engine import parse_date
@@ -57,7 +62,7 @@ from ..schemas.case import (
     RunResponse,
     TraceEventOut,
 )
-from ..services.case_service import build_case_detail
+from ..services.case_service import build_case_detail, next_case_no
 from packages.core.db import get_session
 from packages.core.tracing import new_id
 
@@ -109,6 +114,7 @@ async def create_case(
     trace_id = new_id("trace")
     case = Case(
         id=case_id,
+        case_no=await next_case_no(session),
         employee_id=user_id,
         department_id=identity.department_id,
         employee_level=identity.level,
@@ -116,6 +122,11 @@ async def create_case(
         category=payload.category,
         amount=payload.amount,
         description=payload.description,
+        expense_date=payload.expense_date,
+        expense_items=[item.model_dump() for item in payload.expense_items] or None,
+        payee_account=payload.payee_account.strip(),
+        payee_bank=payload.payee_bank.strip(),
+        contact_phone=payload.contact_phone.strip(),
         trace_id=trace_id,
     )
     session.add(case)
@@ -125,7 +136,7 @@ async def create_case(
         trace_id=trace_id,
         event_type=EVENT_CASE_CREATED,
         actor=user_id,
-        payload={"input": payload.model_dump() | {"employee_id": user_id}},
+        payload={"input": payload.model_dump(mode="json") | {"employee_id": user_id}},
     )
     await session.commit()
     await session.refresh(case)
@@ -156,7 +167,12 @@ async def list_cases(
     else:
         stmt = stmt.where(Case.status != "")  # 财务/管理员可看全部
     if status:
-        stmt = stmt.where(Case.status == status)
+        # 支持逗号分隔的多状态（前端把「审核中」归并为多个技术状态）
+        statuses = [item.strip() for item in status.split(",") if item.strip()]
+        if len(statuses) > 1:
+            stmt = stmt.where(Case.status.in_(statuses))
+        elif statuses:
+            stmt = stmt.where(Case.status == statuses[0])
     rows = (await session.execute(stmt.limit(limit).offset(offset))).scalars().all()
     return [CaseOut.model_validate(c) for c in rows]
 
@@ -193,6 +209,13 @@ async def upload_document(
     require(role, Action.MODIFY_FIELDS)
     case = await _get_case(session, case_id)
     require_case_owner(role, user_id, case.employee_id)
+    if case.status == CaseStatus.NEEDS_INFO.value:
+        limit = get_settings().max_resubmissions
+        if case.submission_round - 1 >= limit:
+            raise HTTPException(
+                status_code=409,
+                detail=f"补充材料次数已达上限（{limit} 次），请联系财务复核处理",
+            )
     if case.status not in {
         CaseStatus.CREATED.value,
         CaseStatus.INGESTED.value,
@@ -207,7 +230,7 @@ async def upload_document(
 
     filename = safe_filename(file.filename)
     suffix = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    if suffix not in {".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"}:
+    if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"不支持的文档格式: {suffix or '(无扩展名)'}")
 
     settings = get_settings()
@@ -231,11 +254,11 @@ async def upload_document(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # 新材料生成新版本：旧决策与旧审批立即失效，避免旧结论用于新内容
+    # 待补材料阶段只登记新材料，旧结论在员工手动提交送审时才作废（保留缺口清单）
     if existing > 0 or case.status == CaseStatus.NEEDS_INFO.value:
-        if case.status == CaseStatus.NEEDS_INFO.value:
-            case.submission_round += 1
         case.content_version += 1
-        await _invalidate_case_results(session, case, reason="new_document")
+        if case.status != CaseStatus.NEEDS_INFO.value:
+            await _invalidate_case_results(session, case, reason="new_document")
         await emit_trace(
             session,
             case_id=case_id,
@@ -250,6 +273,8 @@ async def upload_document(
             },
         )
 
+    # 退回补件阶段上传的材料归属下一轮送审（轮次在员工手动提交时才推进）
+    upload_round = case.submission_round + (1 if case.status == CaseStatus.NEEDS_INFO.value else 0)
     try:
         result = await ingest_document(
             session,
@@ -259,15 +284,18 @@ async def upload_document(
             data=data,
             declared_type=declared_type,
             trace_id=case.trace_id,
-            round_no=case.submission_round,
+            round_no=upload_round,
         )
     except DocumentParseError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # 推进状态机：CREATED → INGESTED / NEEDS_INFO → EXTRACTED
     # 已产生中间结论的案件补材料时，统一回到 EXTRACTED 重新审核
+    # 待补材料状态只保存材料，等员工手动点击「提交审核」再流转（见 run_case）
     await session.refresh(case)
-    if case.status in {
+    if case.status == CaseStatus.NEEDS_INFO.value:
+        events = ()
+    elif case.status in {
         CaseStatus.EVIDENCE_READY.value,
         CaseStatus.VALIDATED.value,
         CaseStatus.DECIDED.value,
@@ -488,6 +516,27 @@ async def run_case(
     if case.status in {CaseStatus.EXECUTING.value, CaseStatus.WAITING_APPROVAL.value, CaseStatus.ESCALATED.value}:
         raise HTTPException(status_code=409, detail="请在审核工作台或当前处理环节继续操作")
 
+    # 待补材料：员工补传材料后手动提交，这里才计入新的送审轮次并回到可编排状态
+    if case.status == CaseStatus.NEEDS_INFO.value:
+        limit = get_settings().max_resubmissions
+        if case.submission_round - 1 >= limit:
+            raise HTTPException(
+                status_code=409,
+                detail=f"补充材料次数已达上限（{limit} 次），请联系财务复核处理",
+            )
+        case.submission_round += 1
+        await _invalidate_case_results(session, case, reason="resubmit")
+        await transition(
+            session,
+            case_id,
+            CaseEvent.DOCUMENTS_UPLOADED,
+            expected_version=case.state_version,
+            actor=user_id,
+            context={"manual_resubmit": True},
+        )
+        await session.commit()
+        await session.refresh(case)
+
     options = payload or RunRequest()
     if get_settings().is_production and options.mode != "single_agent_verifier":
         raise HTTPException(status_code=403, detail="生产案件必须使用标准审核模式")
@@ -562,6 +611,14 @@ async def retry_case(
     }:
         # 回到可继续编排的状态：NEEDS_INFO 补材料后重新抽取
         if case.status == CaseStatus.NEEDS_INFO.value:
+            limit = get_settings().max_resubmissions
+            if case.submission_round - 1 >= limit:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"补充材料次数已达上限（{limit} 次），请联系财务复核处理",
+                )
+            case.submission_round += 1
+            await _invalidate_case_results(session, case, reason="resubmit")
             await transition(
                 session,
                 case_id,

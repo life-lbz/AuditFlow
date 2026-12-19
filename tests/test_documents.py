@@ -3,7 +3,7 @@ from io import BytesIO
 from PIL import Image
 
 from packages.documents.extractor import _align_invoice_total, _backfill_required
-from packages.documents.parser import parse_bytes
+from packages.documents.parser import clean_pdf_text, parse_bytes
 from packages.gateway.base import DocumentType, ExtractionField, ExtractionRequest
 from packages.gateway.stub import StubModelGateway
 
@@ -69,3 +69,14 @@ def test_align_invoice_total_skips_non_invoice_documents():
     fields = {"amount": ExtractionField(value="433.02", confidence=1.0)}
     assert _align_invoice_total(DocumentType.BANK_STATEMENT, [INVOICE_TEXT], fields) is None
     assert fields["amount"].value == "433.02"
+
+
+def test_clean_pdf_text_drops_lone_surrogates():
+    """真实 PDF 文本层偶现孤立代理字符，必须在解析出口剔除，否则下游无法 UTF-8 编码。"""
+    raw = "电子发票（普通发票）\udc80\udc81 价税合计 360.00"
+
+    cleaned = clean_pdf_text(raw)
+
+    assert cleaned == "电子发票（普通发票） 价税合计 360.00"
+    cleaned.encode("utf-8")  # 不应抛 UnicodeEncodeError
+

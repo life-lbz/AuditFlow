@@ -9,9 +9,25 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"}
+ALLOWED_EXTENSIONS = {
+    ".txt",
+    ".md",
+    ".csv",
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".bmp",
+    ".tiff",
+    ".docx",
+    ".xlsx",
+}
 
-_TEXT_EXTENSIONS = {".txt", ".md"}
+_TEXT_EXTENSIONS = {".txt", ".md", ".csv"}
+
+# docx/xlsx 本质是 zip 包，用 PK 头判断内容是否为真 Office 文档
+_OFFICE_EXTENSIONS = {".docx", ".xlsx"}
 
 _SAFE_NAME = re.compile(r"[^\w.\-]")
 
@@ -49,6 +65,8 @@ def _matches(suffix: str, data: bytes) -> bool:
         return data.startswith(b"BM")
     if suffix == ".tiff":
         return data.startswith(b"II*\x00") or data.startswith(b"MM\x00*")
+    if suffix in _OFFICE_EXTENSIONS:
+        return data[:4] == b"PK\x03\x04"
     if suffix in _TEXT_EXTENSIONS:
         if b"\x00" in data:
             return False

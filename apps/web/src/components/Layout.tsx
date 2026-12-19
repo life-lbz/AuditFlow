@@ -1,24 +1,22 @@
-import { Alert, Button, ConfigProvider, Input, Layout as AntLayout, Menu, Spin, theme } from 'antd';
-import type { MenuProps } from 'antd';
+import { Alert, Avatar, Button, ConfigProvider, Input, Layout as AntLayout, Spin, theme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { useMemo, useState } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { ROLE_LABELS, useRole } from '../role';
 
-function navItemsFor(role: string): NonNullable<MenuProps['items']> {
+type NavItem = { key: string; label: string };
+
+/** 左侧导航：按角色列出可用模块（账号管理放在侧栏底部） */
+function navItemsFor(role: string): NavItem[] {
   switch (role) {
     case 'manager':
       return [
         { key: '/cases', label: '部门报销' },
-        { key: '/cases/new', label: '发起报销' },
+        { key: '/cases/new', label: '报销申请' },
         { key: '/review', label: '待我审批' },
       ];
     case 'reviewer':
-      return [
-        { key: '/cases', label: '报销台账' },
-        { key: '/review', label: '待我审批' },
-      ];
     case 'exec':
     case 'chairman':
       return [
@@ -35,14 +33,20 @@ function navItemsFor(role: string): NonNullable<MenuProps['items']> {
     default:
       return [
         { key: '/cases', label: '我的报销' },
-        { key: '/cases/new', label: '发起报销' },
+        { key: '/cases/new', label: '报销申请' },
       ];
   }
 }
 
-/** 工作台外壳：登录、导航与按角色隔离的路由 */
+/** 详情/轨迹页归属于案件列表，保证左侧导航高亮正确 */
+function activeKeyFor(pathname: string): string {
+  if (pathname.startsWith('/cases/') && pathname !== '/cases/new') return '/cases';
+  return pathname;
+}
+
+/** 工作台外壳：登录、左侧导航与按角色隔离的路由 */
 export function Layout() {
-  const { role, user, authMode, signedIn, login, logout } = useRole();
+  const { role, user, authMode, signedIn, login } = useRole();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
@@ -50,11 +54,8 @@ export function Layout() {
   const [loginError, setLoginError] = useState('');
   const [checking, setChecking] = useState(false);
 
-  const items = useMemo<NonNullable<MenuProps['items']>>(() => navItemsFor(role), [role]);
-  const selectedKey = items?.find(
-    (item) => item !== null && 'key' in item && String(item.key) === pathname,
-  )?.key;
-  const selected = typeof selectedKey === 'string' ? selectedKey : '/cases';
+  const items = useMemo<NavItem[]>(() => navItemsFor(role), [role]);
+  const selected = activeKeyFor(pathname);
 
   const canReview =
     role === 'manager' ||
@@ -68,6 +69,9 @@ export function Layout() {
     (pathname.startsWith('/admin') && role !== 'admin') ||
     (pathname === '/review' && !canReview) ||
     (pathname === '/cases/new' && !canCreate);
+
+  const displayName = user?.display_name || user?.username || '未登录';
+  const initial = displayName.slice(0, 1);
 
   async function signIn() {
     setChecking(true);
@@ -111,13 +115,13 @@ export function Layout() {
         >
           <h1>登录报销工作台</h1>
           <p className="panel__sub">账号与角色由管理员分配，登录后按岗位显示可用功能</p>
-          <label htmlFor="workspace-username">账号</label>
+          <label htmlFor="workspace-username">用户名/手机号</label>
           <Input
             id="workspace-username"
             autoComplete="username"
             value={username}
             onChange={(event) => setUsername(event.target.value)}
-            placeholder="如 u_1002"
+            placeholder="用户名/手机号"
           />
           <label htmlFor="workspace-password">密码</label>
           <Input.Password
@@ -140,34 +144,52 @@ export function Layout() {
         <AntLayout className="workspace">
           <header className="workspace-header">
             <span className="workspace-brand">
-              AuditFlow <span>报销工作台</span>
+              <span className="workspace-brand__logo">AF</span>
+              <span className="workspace-brand__text">
+                AuditFlow
+                <small>报销工作台</small>
+              </span>
             </span>
             <div className="workspace-account">
               <span>
-                {user?.display_name || user?.username} · {ROLE_LABELS[role]}
-                {user?.department_name ? ` · ${user.department_name}` : ''}
+                {displayName} · {ROLE_LABELS[role]}
               </span>
-              <Button
-                onClick={() => {
-                  void logout();
-                  navigate('/cases');
-                }}
-              >
-                退出登录
-              </Button>
             </div>
           </header>
-          <nav className="workspace-nav" aria-label="主导航">
-            <Menu
-              mode="horizontal"
-              items={items}
-              selectedKeys={[selected]}
-              onClick={({ key }) => navigate(key)}
-            />
-          </nav>
-          <AntLayout.Content className="workspace-content">
-            {blocked ? <Navigate to="/cases" replace /> : <Outlet />}
-          </AntLayout.Content>
+          <AntLayout className="workspace-body">
+            <AntLayout.Sider width={252} className="workspace-sider" theme="light">
+              <div className="workspace-sider__user">
+                <Avatar size={38} className="workspace-sider__avatar">{initial}</Avatar>
+                <div className="workspace-sider__user-meta">
+                  <strong>{displayName}</strong>
+                  <span>
+                    {ROLE_LABELS[role]}
+                    {user?.department_name ? ` · ${user.department_name}` : ''}
+                  </span>
+                </div>
+              </div>
+              <nav className="workspace-sider__nav">
+                {items.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={`workspace-nav-item${selected === item.key ? ' is-active' : ''}`}
+                    onClick={() => navigate(item.key)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </nav>
+              <div className="workspace-sider__foot">
+                <Button block onClick={() => navigate('/account')}>账号管理</Button>
+              </div>
+            </AntLayout.Sider>
+            <AntLayout className="workspace-main">
+              <AntLayout.Content className="workspace-content">
+                {blocked ? <Navigate to="/cases" replace /> : <Outlet />}
+              </AntLayout.Content>
+            </AntLayout>
+          </AntLayout>
         </AntLayout>
       )}
     </ConfigProvider>

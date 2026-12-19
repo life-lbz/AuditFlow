@@ -165,7 +165,10 @@ class HybridSearcher:
     ) -> list[tuple[dict[str, Any], float]]:
         if not any(c.get("embedding") for c in chunks):
             return []
-        q_vec = (await self.gateway.embed([query]))[0]
+        try:
+            q_vec = (await self.gateway.embed([query]))[0]
+        except Exception:  # noqa: BLE001 - 向量服务不可用时退化为纯关键词检索
+            return []
 
         # PostgreSQL：先用 pgvector 索引召回，再与「当前有效条款」求交；
         # 未回填向量或非 PostgreSQL 时退化为内存余弦，保证测试与历史数据可用。

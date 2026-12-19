@@ -575,9 +575,10 @@ button {
 
 .back-link {
   align-self: flex-start;
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--muted);
   font-weight: 550;
+  margin-bottom: 4px;
 }
 
 .back-link:hover {
@@ -3350,21 +3351,553 @@ button.chip:hover {
   }
 }
 .workspace { min-height: 100vh; }
+.workspace-body { min-height: calc(100vh - 64px); }
+.workspace-sider {
+  background: #ffffff !important;
+  border-right: 1px solid var(--line);
+  position: sticky !important;
+  top: 64px;
+  height: calc(100vh - 64px);
+}
+.workspace-sider .ant-layout-sider-children { display: flex; flex-direction: column; height: 100%; }
+.workspace-sider__user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 14px 22px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--panel-soft);
+  border: 1px solid var(--line-soft);
+}
+.workspace-sider__user-meta { display: flex; flex-direction: column; min-width: 0; }
+.workspace-sider__user-meta strong { color: var(--ink); font-size: 15px; }
+.workspace-sider__user-meta span {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace-sider__nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.workspace-nav-item {
+  width: 100%;
+  height: 56px;
+  flex: 0 0 auto;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease, border-color 0.18s ease;
+}
+.workspace-nav-item:hover {
+  background: var(--panel-hover);
+  color: var(--accent);
+  border-color: var(--line-soft);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  transform: translateX(2px);
+}
+.workspace-nav-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(15, 118, 110, 0.14);
+}
+.workspace-sider__foot {
+  padding: 18px 16px;
+  border-top: 1px solid var(--line-soft);
+}
+.workspace-sider__foot .ant-btn {
+  height: 40px;
+  background: #fff;
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+}
+.workspace-sider__foot .ant-btn:hover { background: #fff; border-color: var(--accent); color: var(--accent); }
+.workspace-main { min-width: 0; }
 .workspace-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
   background: #fff;
   min-height: 64px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px clamp(16px, 4vw, 48px);
+  padding: 12px clamp(16px, 3vw, 32px);
+  border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
-.workspace-brand { color: #183a68; font-size: 19px; font-weight: 700; }
-.workspace-brand span { color: #343f4b; margin-left: 12px; font-size: 15px; font-weight: 500; }
-.workspace-account { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.workspace-nav { padding: 0 clamp(16px, 4vw, 48px); background: #fff; border-bottom: 1px solid #e0e5ec; }
-.workspace-nav .ant-menu { border-bottom: 0; }
-.workspace-content { padding: 24px clamp(16px, 4vw, 48px); }
+.workspace-brand { display: flex; align-items: center; gap: 10px; }
+.workspace-brand__logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.workspace-brand__text {
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.workspace-brand__text small { color: var(--muted); font-size: 12px; font-weight: 500; }
+.workspace-account { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
+.workspace-content { padding: 20px clamp(16px, 3vw, 32px); }
 .workspace .page-toolbar h1 { margin: 0; font-size: 24px; }
+.status-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 2px 16px;
+}
+.status-tabs .ant-tabs { flex: 1; min-width: 0; }
+.status-tabs .ant-tabs-nav { margin-bottom: 0; }
+.status-tabs .ant-tabs-nav::before { border-bottom: 0; }
+.page-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 10px;
+  padding: 2px 0 4px;
+}
+/* 报销申请页底部操作：暂存 / 提交审核，沿用凭证卡片的白底细边框风格 */
+.form-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+.form-actions .ant-btn {
+  height: 34px;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  box-shadow: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease,
+    background 0.16s ease;
+}
+.form-actions .ant-btn:hover {
+  border-color: var(--accent-line) !important;
+  background: #fff !important;
+  color: var(--ink) !important;
+  box-shadow: var(--shadow-sm);
+}
+.form-actions .ant-btn-primary {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.form-actions .ant-btn-primary:hover {
+  border-color: var(--accent) !important;
+  background: var(--accent-soft) !important;
+  color: var(--accent-strong) !important;
+  box-shadow: var(--shadow-sm);
+}
 .workspace-login { display: grid; gap: 16px; max-width: 420px; margin: 12vh auto; padding: 24px; }
+
+/* 报销申请页：报销人身份信息（姓名 / 部门 / 电话，只读自动带出） */
+.apply-applicant {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px 26px;
+  margin-bottom: 14px;
+  padding-bottom: 13px;
+  border-bottom: 1px dashed var(--line);
+}
+.apply-applicant > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.apply-applicant span {
+  font-size: 12px;
+  color: var(--muted-2);
+  letter-spacing: 0.04em;
+}
+.apply-applicant strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+/* 自定义标签的必填星号，与 AntD 表单项保持一致 */
+.apply-applicant__required::before {
+  content: "*";
+  margin-right: 4px;
+  color: var(--red);
+  font-family: SimSun, sans-serif;
+}
+
+/* 联系电话可直接编辑：默认带出账号电话，字号与上方姓名/部门一致 */
+.apply-applicant__input.ant-input {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+/* 报销申请页：费用明细逐条录入 */
+.expense-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel-soft);
+}
+.expense-items__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.expense-items__empty {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted-2);
+}
+.expense-items__row {
+  align-items: center;
+}
+/* 报销凭证：紧跟在费用明细下方，样式保持一致 */
+.apply-docs {
+  margin-top: 12px;
+}
+.expense-items__hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted-2);
+}
+/* 报销凭证：拖拽上传卡片 */
+.apply-drop .ant-upload-drag {
+  border-radius: var(--radius-sm);
+  border-color: var(--line-strong);
+  background: #fff;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.apply-drop .ant-upload-drag:hover {
+  border-color: var(--accent);
+}
+.apply-drop .ant-upload-btn {
+  padding: 14px 12px !important;
+}
+.apply-drop__icon {
+  display: inline-flex;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.apply-drop__title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.apply-drop__hint {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--muted-2);
+  word-break: break-all;
+}
+.apply-drop.is-ready .ant-upload-drag {
+  border-style: solid;
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.apply-drop.is-ready .apply-drop__hint {
+  color: var(--accent-strong);
+}
+/* 已上传凭证：文件卡片（左侧文件名/大小，右侧类型图标或缩略图，右上角关闭） */
+.upload-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+.upload-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  /* 右侧留出关闭按钮的位置，避免 × 压住类型图标 */
+  padding: 10px 26px 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.upload-card:hover {
+  border-color: var(--accent-line);
+  box-shadow: var(--shadow-sm);
+}
+.upload-card__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.upload-card__name {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+.upload-card__size {
+  font-size: 11px;
+  color: var(--muted-2);
+}
+.upload-card__thumb {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+}
+.upload-card__close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--panel-soft);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  transition: color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.upload-card__close:hover {
+  color: #fff;
+  background: var(--red);
+  box-shadow: 0 0 0 1px var(--red);
+}
+.doc-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+.doc-badge--image {
+  background: var(--cyan);
+}
+.doc-badge--pdf {
+  background: #d93025;
+}
+.doc-badge--word {
+  background: #2b579a;
+}
+.doc-badge--excel {
+  background: #1d6f42;
+}
+.doc-badge--text {
+  background: var(--slate);
+}
+.doc-badge--other {
+  background: var(--muted-2);
+}
+/* 凭证全屏预览 */
+.doc-preview__image {
+  display: block;
+  max-width: 100%;
+  max-height: 74vh;
+  margin: 0 auto;
+  border-radius: var(--radius-sm);
+}
+.doc-preview__frame {
+  width: 100%;
+  height: 74vh;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.doc-preview__text {
+  max-height: 74vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.doc-preview__fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 40px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* 明细行序号：固定在每行最左侧，方便对照 */
+.expense-items__index {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-2);
+  text-align: center;
+}
+
+/* ============================================================
+   案件详情：异常状态横向进度线（待补材料 / 处理失败 / 已驳回）
+   ============================================================ */
+.status-track {
+  text-align: center;
+}
+.status-track__head h3 {
+  font-size: 14px;
+}
+.status-track__head .panel__sub {
+  margin-top: 3px;
+}
+.track {
+  display: flex;
+  align-items: flex-start;
+  margin: 20px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.track__item {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.track__item::before {
+  content: "";
+  position: absolute;
+  top: 15px;
+  left: calc(-50% + 19px);
+  right: calc(50% + 19px);
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.track__item:first-child::before {
+  display: none;
+}
+.track__item--done::before,
+.track__item--amber::before,
+.track__item--red::before {
+  background: var(--accent-line);
+}
+.track__dot {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.track__item--done .track__dot {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.track__item--amber .track__dot {
+  background: var(--amber-bg);
+  border-color: var(--amber);
+  color: var(--amber);
+}
+.track__item--red .track__dot {
+  background: var(--red-bg);
+  border-color: var(--red);
+  color: var(--red);
+}
+.track__name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.track__item--pending .track__name {
+  font-weight: 500;
+  color: var(--muted-2);
+}
+.track__meta {
+  font-size: 10.5px;
+  color: var(--muted-2);
+}
+.track__item--amber .track__meta {
+  color: var(--amber);
+}
+.track__item--red .track__meta {
+  color: var(--red);
+}
+
+/* ============================================================
+   表格统一居中：覆盖列级 align 设置，AntD 表格与原生表格一致
+   ============================================================ */
+.ant-table-wrapper .ant-table-thead > tr > th,
+.ant-table-wrapper .ant-table-tbody > tr > td,
+.table th,
+.table td {
+  text-align: center !important;
+}

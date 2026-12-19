@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import enum
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
@@ -71,10 +71,20 @@ class Case(Base):
     __tablename__ = "cases"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # 业务单号：前缀 + 日期 + 当日流水，如 BX20261219-0007
+    case_no: Mapped[str] = mapped_column(String(32), default="", index=True)
     employee_id: Mapped[str] = mapped_column(String(64), index=True)
     category: Mapped[str] = mapped_column(String(32))  # travel / meal / office_supplies
     amount: Mapped[float] = mapped_column(Float)
     description: Mapped[str] = mapped_column(Text, default="")
+    # 费用发生日期与费用明细（逐条：项目名称 + 金额）
+    expense_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    expense_items: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # 收款账户信息（户名账户与开户行）
+    payee_account: Mapped[str] = mapped_column(String(64), default="")
+    payee_bank: Mapped[str] = mapped_column(String(128), default="")
+    # 本次报销的联系电话（默认取账号电话，可在申请页修改）
+    contact_phone: Mapped[str] = mapped_column(String(32), default="")
     status: Mapped[str] = mapped_column(String(32), default=CaseStatus.CREATED.value, index=True)
     risk_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # 员工职级与城市档位快照（住宿分档、每日合计校验使用）
@@ -379,6 +389,8 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(64), default="")
     email: Mapped[str] = mapped_column(String(128), default="")
+    # 联系电话：报销单申请页展示与联系报销人使用
+    phone: Mapped[str] = mapped_column(String(32), default="")
     password_hash: Mapped[str] = mapped_column(String(256), default="")
     # employee / manager / reviewer / admin
     role: Mapped[str] = mapped_column(String(16), default="employee", index=True)

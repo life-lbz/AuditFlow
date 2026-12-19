@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     max_upload_mb: int = 20
     max_documents_per_case: int = 20
+    # 待补材料案件允许员工补充提交的最大次数（超过后转人工处理）
+    max_resubmissions: int = 3
     # 单个 HTTP 请求体上限（multipart 上传含边界开销，略大于 max_upload_mb）
     max_request_mb: int = 25
     # 生产建议关闭 /docs、/redoc 与 /openapi.json，减少暴露面

@@ -13,6 +13,8 @@ export interface UserInfo {
   id: string;
   username: string;
   display_name: string;
+  /** 联系电话（报销申请页展示） */
+  phone?: string;
   role: Role;
   department_id: string | null;
   department_name: string;
@@ -136,12 +138,32 @@ export interface ErpHealth {
   url: string;
 }
 
+/** 费用明细条目：项目名称 + 金额 */
+export interface ExpenseItem {
+  name: string;
+  amount: number;
+}
+
 export interface CaseOut {
   id: string;
+  /** 业务单号：前缀 + 日期 + 当日流水，如 BX20261219-0007 */
+  case_no?: string;
   employee_id: string;
+  /** 报销人姓名（详情接口返回，列表接口可能为空） */
+  employee_name?: string;
   category: string;
   amount: number;
   description: string;
+  /** 费用发生日期（YYYY-MM-DD） */
+  expense_date?: string | null;
+  /** 费用明细（逐条项目与金额） */
+  expense_items?: ExpenseItem[] | null;
+  /** 收款账户 */
+  payee_account?: string;
+  /** 开户行 */
+  payee_bank?: string;
+  /** 本次报销的联系电话（默认取账号电话） */
+  contact_phone?: string;
   status: string;
   risk_level: string | null;
   state_version: number;
@@ -294,6 +316,16 @@ export interface CaseDetail extends CaseOut {
   trace_url: string;
   allowed_events: string[];
   missing_documents: string[];
+  /** 待补材料的具体缺口项（来自最近一次决策） */
+  missing_items: string[];
+  /** 已补充提交次数 */
+  resubmit_count: number;
+  /** 补充提交次数上限 */
+  resubmit_limit: number;
+  /** 当前是否还可补充提交 */
+  can_resubmit: boolean;
+  /** 异常状态（待补材料 / 需复核 / 处理失败）的原因说明 */
+  status_reasons: string[];
 }
 
 export interface RunRequest {

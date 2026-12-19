@@ -9,6 +9,7 @@ import { RiskBadge } from '../components/RiskBadge';
 import { StatusBadge } from '../components/StatusBadge';
 import {
   actionLabel,
+  businessStatus,
   categoryLabel,
   checkStatusLabel,
   decisionLabel,
@@ -23,6 +24,7 @@ import {
   ruleLabel,
   severityLabel,
   shortJson,
+  statusLabel,
   truncateMiddle,
 } from '../format';
 import { useRole } from '../role';
@@ -30,8 +32,39 @@ import type { CaseDetail, FieldReviseResult, ReconcileResult, RunResponse, Uploa
 
 const TERMINAL_STATUSES = ['COMPLETED', 'FAILED', 'ROLLED_BACK', 'REJECTED'];
 
-const DECLARED_TYPES = [
-  { value: '', label: '自动识别类型' },
+/** 异常案件的横向进度线：提交 → 材料校验 → 人工审批 → 入账，直观标出卡在哪一步 */
+const TRACK_STAGES = ['提交申请', '材料与规则校验', '人工审批', 'ERP 入账'];
+
+function StatusTrack({
+  stopIndex,
+  tone,
+  stopLabel,
+}: {
+  stopIndex: number;
+  tone: 'amber' | 'red';
+  stopLabel: string;
+}) {
+  return (
+    <ol className="track">
+      {TRACK_STAGES.map((stage, index) => {
+        const state = index < stopIndex ? 'done' : index === stopIndex ? tone : 'pending';
+        return (
+          <li key={stage} className={`track__item track__item--${state}`}>
+            <span className="track__dot">
+              {index < stopIndex ? '✓' : index === stopIndex ? '!' : index + 1}
+            </span>
+            <span className="track__name">{stage}</span>
+            <span className="track__meta">
+              {index < stopIndex ? '已完成' : index === stopIndex ? stopLabel : '未开始'}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+const DECLARED_TYPES = [  { value: '', label: '自动识别类型' },
   { value: 'invoice', label: '发票' },
   { value: 'receipt', label: '收据' },
   { value: 'bank_statement', label: '银行流水' },
@@ -158,7 +191,9 @@ export function CaseDetailPage() {
       setFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
       setNotice(
-        `材料上传成功：${documentTypeLabel(result.document_type)}，抽取 ${Object.keys(result.fields).length} 个字段`,
+        isNeedsInfo
+          ? `材料已保存：${documentTypeLabel(result.document_type)}，请点击「重新提交审核」送审`
+          : `材料上传成功：${documentTypeLabel(result.document_type)}，抽取 ${Object.keys(result.fields).length} 个字段`,
       );
       await loadDetail(false);
       setActiveEvidenceId(null);
@@ -231,7 +266,7 @@ export function CaseDetailPage() {
   if (!detail) {
     return (
       <div className="page">
-        <Link to="/cases" className="back-link">← 返回案件列表</Link>
+        <Link to="/cases" className="back-link">← 返回列表</Link>
         <div className="panel">
           <Notice tone="error" title="案件加载失败">
             {error || '未找到案件'}
@@ -248,14 +283,62 @@ export function CaseDetailPage() {
   }
 
   const isTerminal = TERMINAL_STATUSES.includes(detail.status);
+  const isNeedsInfo = detail.status === 'NEEDS_INFO';
+  const bizStatus = businessStatus(detail.status);
+  const isApproving = bizStatus === 'APPROVING';
+  const isFailed = bizStatus === 'FAILED';
+  const isRejected = bizStatus === 'REJECTED';
+  const roundSteps = detail.approval_steps.filter(
+    (step) => step.submission_round === detail.submission_round,
+  );
+  const pendingStep = roundSteps.find((step) => step.status === 'pending');
+  const canRun = !isTerminal && !isNeedsInfo
+    && !['WAITING_APPROVAL', 'EXECUTING', 'ESCALATED'].includes(detail.status);
+  const missingItems = Array.from(new Set([...detail.missing_documents, ...detail.missing_items]));
+  const needsInfoReasons = missingItems.length > 0 ? missingItems : detail.status_reasons;
   const docTypeLabels: Record<string, string> = {};
   detail.documents.forEach((doc) => {
     docTypeLabels[doc.id] = doc.type_label;
   });
 
+  // 三个异常状态卡在哪一步：待补材料 / 处理失败 / 已驳回
+  const stuck = (() => {
+    if (isNeedsInfo) {
+      return {
+        stopIndex: 1,
+        tone: 'amber' as const,
+        title: '待补材料',
+        stopLabel: '待补材料',
+        desc: '材料不齐导致流程暂停，补齐材料后重新送审即可继续',
+      };
+    }
+    if (isRejected) {
+      return {
+        stopIndex: 2,
+        tone: 'red' as const,
+        title: '已驳回',
+        stopLabel: '已驳回',
+        desc: '人工审批未通过，流程终止；如需继续请重新发起申请',
+      };
+    }
+    if (isFailed) {
+      const atErp = Boolean(detail.execution_task || detail.erp_transaction);
+      return {
+        stopIndex: atErp ? 3 : 2,
+        tone: 'red' as const,
+        title: '处理失败',
+        stopLabel: '处理失败',
+        desc: atErp
+          ? '系统在 ERP 入账环节失败，可按失败原因重试'
+          : '系统在处理环节失败，请查看失败原因后重试',
+      };
+    }
+    return null;
+  })();
+
   return (
     <div className="page">
-      <Link to="/cases" className="back-link">← 返回案件列表</Link>
+      <Link to="/cases" className="back-link">← 返回列表</Link>
 
       {notice && (
         <Notice tone="success" onClose={() => setNotice('')}>
@@ -286,23 +369,21 @@ export function CaseDetailPage() {
       <section className="case-hero">
         <div className="case-hero__main">
           <div className="case-hero__title">
-            <code className="id-code id-code--lg">{detail.id}</code>
+            <code className="id-code id-code--lg">{detail.case_no || detail.id}</code>
             <StatusBadge status={detail.status} />
             <RiskBadge risk={detail.risk_level} />
           </div>
           <div className="case-hero__meta">
-            <div><span>报销人</span><strong>{detail.employee_id}</strong></div>
+            <div><span>报销人</span><strong>{detail.employee_name || detail.employee_id}</strong></div>
             <div><span>类型</span><strong>{categoryLabel(detail.category)}</strong></div>
             <div><span>金额</span><strong className="num">{formatCurrency(detail.amount)}</strong></div>
-            <div><span>状态版本</span><strong>v{detail.state_version}</strong></div>
-            <div><span>材料版本</span><strong>v{detail.content_version}</strong></div>
-            <div><span>送审轮次</span><strong>第 {detail.submission_round} 轮</strong></div>
+            <div><span>提交次数</span><strong>{detail.submission_round} 次</strong></div>
             <div><span>创建时间</span><strong>{formatDateTime(detail.created_at)}</strong></div>
             <div><span>更新时间</span><strong>{formatDateTime(detail.updated_at)}</strong></div>
           </div>
           <p className="case-hero__desc">{detail.description || '（未填写报销事由）'}</p>
           <div className="case-hero__trace">
-            Trace ID：<code>{detail.trace_id ?? '—'}</code>
+            案件编号：<code>{detail.id}</code> · Trace ID：<code>{detail.trace_id ?? '—'}</code>
           </div>
         </div>
         <div className="case-hero__side">
@@ -315,35 +396,142 @@ export function CaseDetailPage() {
         </div>
       </section>
 
+      {stuck && (
+        <section className="panel status-track">
+          <div className="status-track__head">
+            <h3>处理进度 · {stuck.title}</h3>
+            <p className="panel__sub">{stuck.desc}</p>
+          </div>
+          <StatusTrack stopIndex={stuck.stopIndex} tone={stuck.tone} stopLabel={stuck.stopLabel} />
+        </section>
+      )}
+
       {detail.missing_documents.length > 0 && (
         <Notice tone="warning" title="缺少必需材料">
           还需补充：{detail.missing_documents.join('、')}
         </Notice>
       )}
 
-      <section className="panel action-panel">
-        <div className="action-panel__controls">
-          <div className="action-panel__buttons">
+      {isNeedsInfo && (
+        <section className="panel action-panel">
+          <div className="panel__head">
+            <div>
+              <h3>待补充材料</h3>
+              <p className="panel__sub">
+                当前为第 {detail.submission_round} 次提交 · 已补充 {detail.resubmit_count}/{detail.resubmit_limit} 次
+                {detail.can_resubmit
+                  ? `，还可补充 ${detail.resubmit_limit - detail.resubmit_count} 次`
+                  : '，补充次数已用尽，请联系财务复核'}
+              </p>
+            </div>
+            <span className={`badge badge--${detail.can_resubmit ? 'amber' : 'red'}`}>
+              {detail.can_resubmit ? '可补充' : '已用尽'}
+            </span>
+          </div>
+          {needsInfoReasons.length > 0 ? (
+            <ul className="error-list">
+              {needsInfoReasons.map((item) => <li key={item}>{item}</li>)}
+            </ul>
+          ) : (
+            <p className="muted">未列出具体缺口，请按审批意见补充材料后重新提交。</p>
+          )}
+          {detail.decision?.reason && (
+            <p className="muted">最近一次结论：{detail.decision.reason}</p>
+          )}
+          <div className="form__actions">
             <button
               type="button"
               className="button button--primary"
-              onClick={() => void handleRun('run')}
-              disabled={runLoading || isTerminal || ['WAITING_APPROVAL', 'EXECUTING', 'ESCALATED'].includes(detail.status)}
-            >
-              {runLoading ? '执行中…' : '提交审核'}
-            </button>
-            <button
-              type="button"
-              className="button"
               onClick={() => void handleRun('retry')}
-              disabled={runLoading || isTerminal || ['WAITING_APPROVAL', 'EXECUTING', 'ESCALATED'].includes(detail.status)}
+              disabled={runLoading || !detail.can_resubmit}
             >
-              重试 / 继续
+              {runLoading ? '提交中…' : detail.can_resubmit ? '重新提交审核' : '补充次数已用尽'}
             </button>
+            <span className="muted">在上传区补充材料后点击重新送审，最多 {detail.resubmit_limit} 次</span>
           </div>
-        </div>
-        {runLoading && <Loading compact label="工作流执行中，请稍候…" />}
-      </section>
+        </section>
+      )}
+
+      {isApproving && (
+        <section className="panel action-panel">
+          <div className="panel__head">
+            <div>
+              <h3>审核进度</h3>
+              <p className="panel__sub">
+                {pendingStep
+                  ? `第 ${pendingStep.step_no} 级 / 共 ${roundSteps.length} 级 · 待${pendingStep.required_role_label}处理`
+                  : roundSteps.length > 0
+                    ? `审批已完成 ${roundSteps.filter((step) => step.status === 'approved').length}/${roundSteps.length} 级`
+                    : '系统审核中：材料解析 → 规则校验 → 模型决策 → 结果验证'}
+                {' · '}第 {detail.submission_round} 次提交
+              </p>
+            </div>
+          </div>
+          {roundSteps.length > 0 && (
+            <div className="chips">
+              {roundSteps.map((step) => (
+                <span
+                  key={step.id}
+                  className={`chip${step.status === 'pending' ? ' chip--warn' : ''}`}
+                >
+                  第 {step.step_no} 级 {step.required_role_label} · {step.status_label || step.status}
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {(isFailed || isRejected) && (
+        <section className="panel action-panel">
+          <div className="panel__head">
+            <div>
+              <h3>状态说明 · {statusLabel(detail.status)}</h3>
+              <p className="panel__sub">
+                {isFailed
+                  ? '处理流程中断，以下为记录到的原因'
+                  : '该报销单已被驳回，以下为驳回原因'}
+              </p>
+            </div>
+          </div>
+          {detail.status_reasons.length > 0 ? (
+            <ul className="error-list">
+              {detail.status_reasons.map((item) => <li key={item}>{item}</li>)}
+            </ul>
+          ) : (
+            <p className="muted">暂无结构化原因记录，请查看 Trace 回放与规则检查详情。</p>
+          )}
+          <div className="form__actions">
+            <Link className="button" to={`/cases/${detail.id}/trace`}>查看 Trace 回放</Link>
+          </div>
+        </section>
+      )}
+
+      {canRun && (
+        <section className="panel action-panel">
+          <div className="action-panel__controls">
+            <div className="action-panel__buttons">
+              <button
+                type="button"
+                className="button button--primary"
+                onClick={() => void handleRun('run')}
+                disabled={runLoading}
+              >
+                {runLoading ? '执行中…' : '提交审核'}
+              </button>
+              <button
+                type="button"
+                className="button"
+                onClick={() => void handleRun('retry')}
+                disabled={runLoading}
+              >
+                重试 / 继续
+              </button>
+            </div>
+          </div>
+          {runLoading && <Loading compact label="工作流执行中，请稍候…" />}
+        </section>
+      )}
 
       {runResult && (
         <section className="panel run-result">
@@ -489,6 +677,7 @@ export function CaseDetailPage() {
                         <code>{doc.id}</code>
                       </div>
                       <div className="doc-card__meta">
+                        {doc.round_no ? <span>第 {doc.round_no} 次提交</span> : null}
                         <span>{doc.page_count} 页</span>
                         <span>{formatDateTime(doc.created_at)}</span>
                       </div>
@@ -914,7 +1103,8 @@ export function CaseDetailPage() {
                 </div>
               )}
             </div>
-            {['EXECUTING', 'ESCALATED'].includes(detail.status) && (
+            {['EXECUTING', 'ESCALATED'].includes(detail.status) &&
+              ['reviewer', 'admin'].includes(role) && (
               <div className="form__actions">
                 <button
                   type="button"
@@ -957,10 +1147,13 @@ export function CaseDetailPage() {
                 type="button"
                 className="button button--primary button--block"
                 onClick={() => void handleUpload()}
-                disabled={uploading || !file}
+                disabled={uploading || !file || (isNeedsInfo && !detail.can_resubmit)}
               >
                 {uploading ? '上传并解析中…' : '上传材料'}
               </button>
+              {isNeedsInfo && !detail.can_resubmit && (
+                <p className="text-warn">补充次数已用尽，无法继续上传材料，请联系财务复核处理。</p>
+              )}
               {uploading && <Loading compact label="正在 OCR 与字段抽取…" />}
             </div>
 

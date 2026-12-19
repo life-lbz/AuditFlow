@@ -1,22 +1,48 @@
 // 展示层格式化工具：状态/分类/风险/动作的中文标签与时间、金额格式
 
+// 员工侧只展示 5 种业务状态，技术状态统一归并为「审核中」
 export const STATUS_LABELS: Record<string, string> = {
-  CREATED: '已创建',
-  INGESTED: '材料已上传',
-  EXTRACTED: '材料已读取',
-  EVIDENCE_READY: '证据就绪',
-  VALIDATED: '已校验',
-  DECIDED: '已决策',
-  VERIFIED: '已复核',
-  WAITING_APPROVAL: '待审核',
-  EXECUTING: '正在入账',
+  CREATED: '审核中',
+  INGESTED: '审核中',
+  EXTRACTED: '审核中',
+  EVIDENCE_READY: '审核中',
+  VALIDATED: '审核中',
+  DECIDED: '审核中',
+  VERIFIED: '审核中',
+  WAITING_APPROVAL: '审核中',
+  EXECUTING: '审核中',
+  ESCALATED: '审核中',
   COMPLETED: '已入账',
   NEEDS_INFO: '待补材料',
-  ESCALATED: '需复核',
   FAILED: '处理失败',
-  ROLLED_BACK: '已回滚',
+  ROLLED_BACK: '处理失败',
   REJECTED: '已驳回',
 };
+
+/** 归入「审核中」的技术状态集合（筛选时按集合查询） */
+export const APPROVING_STATUSES = [
+  'CREATED',
+  'INGESTED',
+  'EXTRACTED',
+  'EVIDENCE_READY',
+  'VALIDATED',
+  'DECIDED',
+  'VERIFIED',
+  'WAITING_APPROVAL',
+  'EXECUTING',
+  'ESCALATED',
+] as const;
+
+export type BusinessStatus = 'APPROVING' | 'NEEDS_INFO' | 'COMPLETED' | 'FAILED' | 'REJECTED';
+
+/** 把后端技术状态归一为业务状态 */
+export function businessStatus(status: string): BusinessStatus {
+  if (status === 'NEEDS_INFO') return 'NEEDS_INFO';
+  if (status === 'COMPLETED') return 'COMPLETED';
+  if (status === 'REJECTED') return 'REJECTED';
+  if (status === 'FAILED' || status === 'ROLLED_BACK') return 'FAILED';
+  return 'APPROVING';
+}
 
 export const CATEGORY_LABELS: Record<string, string> = {
   travel: '差旅',

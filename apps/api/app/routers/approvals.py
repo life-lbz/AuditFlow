@@ -258,7 +258,8 @@ async def submit_approval(
             )
 
     # 同一审核人对同一材料版本不允许重复批准（防重复点击 / 并发双提交）
-    if payload.action == "approve":
+    # 升级件（ESCALATED）需要财务复核再次确认后才会进入入账，不能按版本号拦截
+    if payload.action == "approve" and case.status == CaseStatus.WAITING_APPROVAL.value:
         duplicated = (
             await session.execute(
                 select(Approval).where(

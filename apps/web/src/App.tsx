@@ -12,6 +12,7 @@ const Review = lazy(() => import('./pages/Review').then(({ Review }) => ({ defau
 const Members = lazy(() => import('./pages/Members').then(({ Members }) => ({ default: Members })));
 const TracePage = lazy(() => import('./pages/TracePage').then(({ TracePage }) => ({ default: TracePage })));
 const EvalPanel = lazy(() => import('./pages/EvalPanel').then(({ EvalPanel }) => ({ default: EvalPanel })));
+const Account = lazy(() => import('./pages/Account').then(({ Account }) => ({ default: Account })));
 
 function NotFound() {
   return (
@@ -45,6 +46,7 @@ export function App() {
             <Route path="/review" element={<Review />} />
             <Route path="/admin/users" element={<Members />} />
             <Route path="/eval" element={<EvalPanel />} />
+            <Route path="/account" element={<Account />} />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>

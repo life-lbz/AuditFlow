@@ -25,7 +25,8 @@ import type {
   UserInfo,
 } from './types';
 
-const RAW_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000';
+// 默认走同源 /api（由开发代理或部署层反向代理转发到后端），避免 localhost/IPv6 解析与跨域差异
+const RAW_BASE = import.meta.env.VITE_API_BASE || '/api';
 export const API_BASE = RAW_BASE.replace(/\/+$/, '');
 
 let currentRole: Role = 'employee';
@@ -231,6 +232,14 @@ export const api = {
     category: string;
     amount: number;
     description: string;
+    /** 费用发生日期（YYYY-MM-DD） */
+    expense_date?: string | null;
+    /** 费用明细（逐条项目与金额） */
+    expense_items?: { name: string; amount: number }[];
+    payee_account?: string;
+    payee_bank?: string;
+    /** 联系电话（默认账号电话，可修改） */
+    contact_phone?: string;
   }) => request<CaseOut>('/cases', { method: 'POST', body }),
   listCases: (params: { status?: string; limit?: number; offset?: number } = {}) =>
     request<CaseOut[]>(`/cases${query(params)}`),

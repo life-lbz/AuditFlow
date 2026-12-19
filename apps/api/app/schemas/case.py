@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -10,19 +10,42 @@ from pydantic import BaseModel, Field
 from packages.core.models import CaseStatus
 
 
+class ExpenseItem(BaseModel):
+    """费用明细条目：项目名称 + 金额。"""
+
+    name: str = Field(default="", max_length=64)
+    amount: float = Field(default=0, ge=0)
+
+
 class CaseCreate(BaseModel):
     employee_id: str | None = Field(default=None, min_length=1, max_length=64)
     category: str = Field(pattern="^(travel|meal|office_supplies)$")
     amount: float = Field(gt=0, allow_inf_nan=False)
     description: str = ""
+    # 费用发生日期与费用明细
+    expense_date: date | None = None
+    expense_items: list[ExpenseItem] = []
+    # 收款账户与开户行
+    payee_account: str = Field(default="", max_length=64)
+    payee_bank: str = Field(default="", max_length=128)
+    # 联系电话（默认取账号电话，可修改）
+    contact_phone: str = Field(default="", max_length=32)
 
 
 class CaseOut(BaseModel):
     id: str
+    # 业务单号：前缀 + 日期 + 当日流水
+    case_no: str = ""
     employee_id: str
     category: str
     amount: float
     description: str
+    # 费用发生日期、费用明细、收款账户与开户行
+    expense_date: date | None = None
+    expense_items: list[ExpenseItem] | None = None
+    payee_account: str = ""
+    payee_bank: str = ""
+    contact_phone: str = ""
     status: str
     risk_level: str | None
     state_version: int
@@ -153,6 +176,8 @@ class RunResponse(BaseModel):
 class CaseDetail(CaseOut):
     """案件详情聚合。"""
 
+    # 报销人姓名（由详情聚合回填，列表接口不返回）
+    employee_name: str | None = None
     documents: list[dict[str, Any]] = []
     extracted_fields: dict[str, Any] = {}
     evidence: list[dict[str, Any]] = []
@@ -167,6 +192,13 @@ class CaseDetail(CaseOut):
     trace_url: str = ""
     allowed_events: list[str] = []
     missing_documents: list[str] = []
+    # 待补材料：具体缺口项、已补充次数与可补充上限
+    missing_items: list[str] = []
+    resubmit_count: int = 0
+    resubmit_limit: int = 3
+    can_resubmit: bool = False
+    # 异常状态（待补材料 / 需复核 / 处理失败）的原因说明
+    status_reasons: list[str] = []
 
 
 class StatusInfo(BaseModel):

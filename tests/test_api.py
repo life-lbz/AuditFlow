@@ -325,12 +325,15 @@ async def test_field_revision_invalidates_old_conclusions_and_versions(client):
         json={"action": "approve", "comment": "重复点击"},
         headers=REVIEWER_HEADERS,
     )
-    assert duplicated.status_code == 409
+    # 升级件允许财务复核再次确认，但 ERP 仍被金额校验拦截，不会重复入账
+    assert duplicated.status_code == 201
+    assert duplicated.json()["status"] == "ESCALATED"
+    assert not (duplicated.json().get("erp") or {}).get("verified")
 
 
 @pytest.mark.asyncio
 async def test_multiple_supplementary_uploads_after_needs_info(client):
-    """退回补件后应允许连续上传多份材料，而不是第一份就锁死状态。"""
+    """退回补件后可连续上传多份材料；材料归属新轮次，提交后才流转状态。"""
     spec = find_case_spec("normal", category="travel")
     created = await client.post(
         "/cases",
@@ -365,7 +368,8 @@ async def test_multiple_supplementary_uploads_after_needs_info(client):
         assert uploaded.status_code == 201, uploaded.text
 
     detail = (await client.get(f"/cases/{case_id}", headers=EMPLOYEE_HEADERS)).json()
-    assert detail["status"] == "EXTRACTED"
+    # 补件阶段只登记材料，状态保持待补材料，等员工手动提交再进入新一轮审核
+    assert detail["status"] == "NEEDS_INFO"
     assert len(detail["documents"]) == 3
     assert [d["round_no"] for d in detail["documents"]] == [1, 2, 2]
     rerun = await client.post(f"/cases/{case_id}/run", json={}, headers=EMPLOYEE_HEADERS)
@@ -381,6 +385,118 @@ async def test_pending_list_for_reviewer(client):
 
     denied = await client.get("/approvals/pending", headers=EMPLOYEE_HEADERS)
     assert denied.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_resubmission_limit_blocks_fourth_upload(client):
+    """待补材料最多补充 3 次：次数用尽后上传与重新提交都应被拒绝。"""
+    from packages.core.models import Case
+
+    spec = find_case_spec("normal", category="travel")
+    created = await client.post(
+        "/cases",
+        json={
+            "employee_id": "u_1001",
+            "category": spec["category"],
+            "amount": float(spec["amount"]),
+            "description": spec["description"],
+        },
+        headers=EMPLOYEE_HEADERS,
+    )
+    case_id = created.json()["id"]
+    case_dir = FIXTURES_DIR / spec["case_id"]
+    invoice = spec["documents"][0]
+    await client.post(
+        f"/cases/{case_id}/documents",
+        files={"file": (invoice["filename"], (case_dir / invoice["filename"]).read_bytes(), "text/plain")},
+        data={"declared_type": invoice["type"]},
+        headers=EMPLOYEE_HEADERS,
+    )
+    run = await client.post(f"/cases/{case_id}/run", json={}, headers=EMPLOYEE_HEADERS)
+    assert run.status_code == 200
+    assert run.json()["status"] == "NEEDS_INFO"
+
+    # 模拟已补充 3 次（首轮 1 + 补充 3 = 送审轮次 4）
+    async with SessionLocal() as session:
+        case = await session.get(Case, case_id)
+        assert case is not None
+        case.submission_round = 4
+        await session.commit()
+
+    detail = (await client.get(f"/cases/{case_id}", headers=EMPLOYEE_HEADERS)).json()
+    assert detail["resubmit_count"] == 3
+    assert detail["resubmit_limit"] == 3
+    assert detail["can_resubmit"] is False
+
+    blocked = await client.post(
+        f"/cases/{case_id}/documents",
+        files={"file": (invoice["filename"], (case_dir / invoice["filename"]).read_bytes(), "text/plain")},
+        data={"declared_type": invoice["type"]},
+        headers=EMPLOYEE_HEADERS,
+    )
+    assert blocked.status_code == 409
+    assert "补充材料次数已达上限" in blocked.json()["detail"]
+
+    blocked_retry = await client.post(f"/cases/{case_id}/retry", json={}, headers=EMPLOYEE_HEADERS)
+    assert blocked_retry.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_business_status_grouping_and_rejection_reason(client):
+    """「审核中」「处理失败」按多状态归并查询；已驳回案件需给出驳回原因。"""
+    from packages.core.models import Approval, Case
+
+    async with SessionLocal() as session:
+        session.add(
+            Case(
+                id="case_rejected_demo",
+                employee_id="u_1001",
+                category="travel",
+                amount=120.0,
+                description="驳回原因测试",
+                status="REJECTED",
+                trace_id="trace_rejected_demo",
+            )
+        )
+        session.add(
+            Approval(
+                id="appr_reject_demo",
+                case_id="case_rejected_demo",
+                reviewer_id="reviewer_01",
+                action="reject",
+                comment="发票缺少发票号码，无法核验",
+            )
+        )
+        await session.commit()
+
+    detail = (await client.get("/cases/case_rejected_demo", headers=EMPLOYEE_HEADERS)).json()
+    assert any(reason.startswith("驳回原因：") for reason in detail["status_reasons"])
+
+    failed_rows = (
+        await client.get(
+            "/cases", params={"status": "FAILED,ROLLED_BACK"}, headers=REVIEWER_HEADERS
+        )
+    ).json()
+    assert all(row["status"] in {"FAILED", "ROLLED_BACK"} for row in failed_rows)
+
+    approving = [
+        "CREATED",
+        "INGESTED",
+        "EXTRACTED",
+        "EVIDENCE_READY",
+        "VALIDATED",
+        "DECIDED",
+        "VERIFIED",
+        "WAITING_APPROVAL",
+        "EXECUTING",
+        "ESCALATED",
+    ]
+    approving_rows = (
+        await client.get(
+            "/cases", params={"status": ",".join(approving)}, headers=REVIEWER_HEADERS
+        )
+    ).json()
+    assert all(row["status"] in set(approving) for row in approving_rows)
 
 
 @pytest.mark.asyncio
