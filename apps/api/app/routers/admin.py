@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.db import get_session
 from packages.core.models import Department, User
 from packages.core.permissions import Role
+from packages.core.tracing import new_id
 
 from ..deps import RequestIdentity, get_identity
 

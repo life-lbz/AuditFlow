@@ -141,7 +141,6 @@ async def _resolve_department_manager(
 
 async def resolve_steps(session: AsyncSession, case: Case) -> list[StepSpec]:
     """推导一次送审应经过的审批步骤（纯计算，不写库）。"""
-    settings = get_settings()
     employee = await _load_employee(session, case)
     department_id = case.department_id or (employee.department_id if employee else None)
 

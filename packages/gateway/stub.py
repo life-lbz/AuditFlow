@@ -638,7 +638,8 @@ class StubModelGateway(ModelGateway):
     # ------------------------------------------------------------------
     # 向量化与重排（确定性实现）
     # ------------------------------------------------------------------
-    embedding_dim = 256
+    # 与生产 bge-m3 及 pgvector 列维度保持一致，避免 PostgreSQL 下写入维度不匹配
+    embedding_dim = 1024
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [self._hash_embedding(t) for t in texts]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from apps.api.main import create_app
@@ -16,34 +17,29 @@ REVIEWER_HEADERS = {"X-Role": "reviewer", "X-User-Id": "reviewer_01"}
 ADMIN_HEADERS = {"X-Role": "admin", "X-User-Id": "admin_01"}
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _prepare_db():
+@pytest_asyncio.fixture(scope="module", autouse=True)
+async def _prepare_db():
     """API 测试使用 db.py 的全局引擎（conftest 已设为内存 SQLite）。"""
-    import asyncio
-
     from infra.seed.policies_data import ALL_POLICIES
     from packages.gateway.factory import get_gateway
 
-    async def _setup():
-        await init_db()
-        gateway = get_gateway()
-        async with SessionLocal() as session:
-            for policy in ALL_POLICIES:
-                await index_policy(
-                    session,
-                    gateway,
-                    PolicyDocument(
-                        policy_id=policy.policy_id,
-                        title=policy.title,
-                        version=policy.version,
-                        effective_date=policy.effective_date,
-                        category=policy.category,
-                        markdown=policy.markdown,
-                    ),
-                )
-            await session.commit()
-
-    asyncio.run(_setup())
+    await init_db()
+    gateway = get_gateway()
+    async with SessionLocal() as session:
+        for policy in ALL_POLICIES:
+            await index_policy(
+                session,
+                gateway,
+                PolicyDocument(
+                    policy_id=policy.policy_id,
+                    title=policy.title,
+                    version=policy.version,
+                    effective_date=policy.effective_date,
+                    category=policy.category,
+                    markdown=policy.markdown,
+                ),
+            )
+        await session.commit()
 
 
 @pytest.fixture
@@ -458,6 +454,8 @@ async def test_business_status_grouping_and_rejection_reason(client):
                 trace_id="trace_rejected_demo",
             )
         )
+        # PostgreSQL 强制外键约束：先落库案件再写审批记录
+        await session.flush()
         session.add(
             Approval(
                 id="appr_reject_demo",

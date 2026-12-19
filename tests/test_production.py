@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -17,9 +15,9 @@ from packages.documents.validation import DocumentValidationError, safe_filename
 EMPLOYEE_HEADERS = {"X-Role": "employee", "X-User-Id": "u_1001"}
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _prepare_db():
-    asyncio.run(init_db())
+@pytest_asyncio.fixture(scope="module", autouse=True)
+async def _prepare_db():
+    await init_db()
 
 
 @pytest_asyncio.fixture

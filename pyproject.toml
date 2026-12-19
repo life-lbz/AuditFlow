@@ -59,4 +59,7 @@ include = ["packages*", "apps*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# 统一事件循环作用域：asyncpg 连接池绑定 loop，跨 loop 复用会报 'NoneType' has no attribute 'send'
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
 testpaths = ["tests", "apps/mock_erp/tests"]

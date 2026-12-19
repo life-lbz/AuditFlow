@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
+import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from apps.api.main import create_app
@@ -21,58 +20,55 @@ ADMIN_HEADERS = {"X-Role": "admin", "X-User-Id": "admin_01"}
 EMPLOYEE_HEADERS = {"X-Role": "employee", "X-User-Id": "emp_rd"}
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _prepare_db():
-    async def _setup():
-        await init_db()
-        async with SessionLocal() as session:
-            session.add_all(
-                [
-                    Department(id="dept_rd", name="研发部", manager_id="mgr_rd"),
-                    Department(id="dept_fin", name="财务部"),
-                ]
-            )
-            await session.flush()
-            session.add_all(
-                [
-                    User(
-                        id="emp_rd",
-                        username="emp_rd",
-                        display_name="张伟",
-                        role="employee",
-                        department_id="dept_rd",
-                        manager_id="mgr_rd",
-                        password_hash=hash_password("demo1234"),
-                    ),
-                    User(
-                        id="mgr_rd",
-                        username="mgr_rd",
-                        display_name="刘建国",
-                        role="manager",
-                        department_id="dept_rd",
-                    ),
-                    User(
-                        id="finance_01",
-                        username="finance_01",
-                        display_name="王敏",
-                        role="reviewer",
-                        department_id="dept_fin",
-                        password_hash=hash_password("demo1234"),
-                    ),
-                    User(
-                        id="disabled_01",
-                        username="disabled_01",
-                        display_name="离职员工",
-                        role="employee",
-                        department_id="dept_rd",
-                        active=0,
-                        password_hash=hash_password("demo1234"),
-                    ),
-                ]
-            )
-            await session.commit()
-
-    asyncio.run(_setup())
+@pytest_asyncio.fixture(scope="module", autouse=True)
+async def _prepare_db():
+    await init_db()
+    async with SessionLocal() as session:
+        session.add_all(
+            [
+                Department(id="dept_rd", name="研发部", manager_id="mgr_rd"),
+                Department(id="dept_fin", name="财务部"),
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                User(
+                    id="emp_rd",
+                    username="emp_rd",
+                    display_name="张伟",
+                    role="employee",
+                    department_id="dept_rd",
+                    manager_id="mgr_rd",
+                    password_hash=hash_password("demo1234"),
+                ),
+                User(
+                    id="mgr_rd",
+                    username="mgr_rd",
+                    display_name="刘建国",
+                    role="manager",
+                    department_id="dept_rd",
+                ),
+                User(
+                    id="finance_01",
+                    username="finance_01",
+                    display_name="王敏",
+                    role="reviewer",
+                    department_id="dept_fin",
+                    password_hash=hash_password("demo1234"),
+                ),
+                User(
+                    id="disabled_01",
+                    username="disabled_01",
+                    display_name="离职员工",
+                    role="employee",
+                    department_id="dept_rd",
+                    active=0,
+                    password_hash=hash_password("demo1234"),
+                ),
+            ]
+        )
+        await session.commit()
 
 
 @pytest.fixture

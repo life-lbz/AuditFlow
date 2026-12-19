@@ -112,7 +112,7 @@ async def test_index_policy_persists_chunks_with_embeddings(session, gateway):
     ).scalars().all()
     assert len(rows) == 2
     assert {row.section for row in rows} == {"一、住宿标准", "二、审批要求"}
-    assert all(len(row.embedding) == 256 for row in rows)
+    assert all(len(row.embedding) == 1024 for row in rows)
     assert all(row.effective_date == "2026-01-01" for row in rows)
 
     # 同版本重新入库时应替换而非追加
